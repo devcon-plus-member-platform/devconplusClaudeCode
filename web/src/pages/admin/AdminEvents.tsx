@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type BaseSyntheticEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { MapPointOutline, TrashBinTrashOutline, BoltOutline, AddCircleOutline, PenOutline, CloseCircleLineDuotone, DownloadOutline, ConfettiOutline, AltArrowDownOutline, CheckCircleOutline, ShareOutline, EyeOutline, MagniferOutline, AltArrowUpOutline, ClipboardListOutline } from 'solar-icon-set'
 import { AnimatePresence, motion } from 'framer-motion'
-import { useForm, Controller } from 'react-hook-form'
+import { useForm, Controller, type FieldErrors } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { supabase } from '../../lib/supabase'
+import { errorSummary, fieldWrapperProps, formOf, scrollToFirstError } from '../../lib/formErrors'
 import { apiFetch, publicFetch } from '../../lib/api'
 import type { Event } from '@devcon-plus/supabase'
 import { fetchAllManagedEvents } from '../../stores/useEventsStore'
@@ -308,9 +309,13 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
     control,
     setValue,
     getValues,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<EventFormData>({
     resolver: zodResolver(eventSchema),
+    // We scroll to the first error ourselves (scrollToFirstError) so dropdowns,
+    // program/category pills and the description editor are reached too.
+    shouldFocusError: false,
     defaultValues: mode === 'edit' && event
       ? {
           chapter_id:        hasDraft ? (draft.chapter_id as string) ?? (event.chapter_id === null ? '__hq__' : event.chapter_id) : (event.chapter_id === null ? '__hq__' : event.chapter_id),
@@ -354,6 +359,9 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
           tags:              [],
         },
   })
+
+  // Fields currently flagged (schema + required program/chapter + external URL).
+  const errorCount = Object.keys(errors).length + (externalUrlError ? 1 : 0)
 
   const isFree = watch('is_free')
   const category = watch('category')
@@ -430,26 +438,54 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tags, customFields, isExternal, externalUrl, urlIsTba])
 
-  const onSubmit = async (data: EventFormData) => {
-    if (!data.devcon_category) {
-      setSubmitError('Please select a DEVCON Program.')
-      return
+  // Checks the shared schema can't express (program + chapter are required here).
+  // Flags each failing field inline and returns the names of the fields that failed.
+  const checkExtraFields = (values: EventFormData): string[] => {
+    const invalid: string[] = []
+    if (!values.devcon_category) {
+      setError('devcon_category', { type: 'manual', message: 'Please select a DEVCON Program.' })
+      invalid.push('devcon_category')
     }
-    if (!data.chapter_id) {
-      setSubmitError('Please select a chapter or HQ.')
-      return
+    if (!values.chapter_id) {
+      setError('chapter_id', { type: 'manual', message: 'Please select a chapter or HQ.' })
+      invalid.push('chapter_id')
     }
     if (isExternal && !urlIsTba) {
-      if (!externalUrl.trim()) {
-        setExternalUrlError('Enter a valid URL or switch to TBA.')
-        return
+      const url = externalUrl.trim()
+      let urlError: string | null = null
+      if (!url) {
+        urlError = 'Enter a valid URL or switch to TBA.'
+      } else {
+        try {
+          new URL(url)
+        } catch {
+          urlError = 'Please enter a valid URL (e.g. https://example.com).'
+        }
       }
-      try {
-        new URL(externalUrl.trim())
-      } catch {
-        setExternalUrlError('Please enter a valid URL (e.g. https://example.com).')
-        return
+      if (urlError) {
+        setExternalUrlError(urlError)
+        invalid.push('external_url')
       }
+    }
+    return invalid
+  }
+
+  // Save pressed with schema errors: flag the extra fields too, so every problem
+  // shows at once, then take the admin to the first one.
+  const onInvalid = (formErrors: FieldErrors<EventFormData>, submitEvent?: BaseSyntheticEvent) => {
+    setSubmitError(null)
+    const extra = checkExtraFields(getValues())
+    scrollToFirstError([...Object.keys(formErrors), ...extra], formOf(submitEvent))
+  }
+
+  const onSubmit = async (data: EventFormData, submitEvent?: BaseSyntheticEvent) => {
+    const invalid = checkExtraFields(data)
+    // `!data.devcon_category` is already covered by `invalid`; repeated here so
+    // TypeScript narrows it to non-null for the payload below.
+    if (invalid.length > 0 || !data.devcon_category) {
+      setSubmitError(null)
+      scrollToFirstError(invalid, formOf(submitEvent))
+      return
     }
     setSubmitError(null)
     setExternalUrlError(null)
@@ -589,12 +625,12 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
         ref={scrollRef}
         noValidate
         onScroll={updateScrollHint}
-        onSubmit={handleSubmit(onSubmit)}
+        onSubmit={handleSubmit(onSubmit, onInvalid)}
         className="flex-1 overflow-y-auto px-6 py-4 space-y-4"
       >
 
         {/* ── Chapter (admin-only) ── */}
-        <div>
+        <div {...fieldWrapperProps('chapter_id', !!errors.chapter_id)}>
           <label className={labelClass}>
             Chapter <span className="text-red normal-case">*</span>
           </label>
@@ -627,7 +663,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
         </div>
 
         {/* ── DEVCON Program ── */}
-        <div className="border-t border-slate-100 pt-4 mt-4">
+        <div className="border-t border-slate-100 pt-4 mt-4" {...fieldWrapperProps('devcon_category', !!errors.devcon_category)}>
           <label className={labelClass}>
             DEVCON Program <span className="text-red normal-case">*</span>
           </label>
@@ -688,7 +724,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
 
         <div className="border-t border-slate-100 pt-4 mt-4">
           {/* ── Title ── */}
-          <div className="mb-4">
+          <div className="mb-4" {...fieldWrapperProps('title', !!errors.title)}>
             <label className={labelClass}>Event Title <span className="text-red normal-case">*</span></label>
             <input
               {...register('title')}
@@ -701,7 +737,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
           </div>
 
           {/* ── Description ── */}
-          <div>
+          <div {...fieldWrapperProps('description', !!errors.description)}>
             <label className={labelClass}>Description <span className="text-red normal-case">*</span></label>
             <Controller
               name="description"
@@ -821,7 +857,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
                   event page until you add one.
                 </p>
               ) : (
-                <div>
+                <div {...fieldWrapperProps('external_url', !!externalUrlError)}>
                   <input
                     type="url"
                     value={externalUrl}
@@ -842,7 +878,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
         </div>
 
         {/* ── Category ── */}
-        <div className="border-t border-slate-100 pt-4 mt-4">
+        <div className="border-t border-slate-100 pt-4 mt-4" {...fieldWrapperProps('category', !!errors.category)}>
           <label className={labelClass}>
             Category <span className="text-red normal-case">*</span>
           </label>
@@ -874,7 +910,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
         </div>
 
         {/* ── Location ── */}
-        <div className="border-t border-slate-100 pt-4 mt-4">
+        <div className="border-t border-slate-100 pt-4 mt-4" {...fieldWrapperProps('location', !!errors.location)}>
           <label className={labelClass}>Location <span className="text-red normal-case">*</span></label>
           <input
             {...register('location')}
@@ -907,7 +943,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-3">
-              <div>
+              <div {...fieldWrapperProps('event_date', !!errors.event_date)}>
                 <label className={labelClass}>Start Date & Time <span className="text-red normal-case">*</span></label>
                 <input
                   {...register('event_date')}
@@ -918,7 +954,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
                   <p className="text-md3-label-md text-red mt-1">{errors.event_date.message}</p>
                 )}
               </div>
-              <div>
+              <div {...fieldWrapperProps('end_date', !!errors.end_date)}>
                 <label className={labelClass}>
                   End Date & Time{' '}
                   <span className="text-slate-300 normal-case font-normal">optional</span>
@@ -1039,7 +1075,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
 
         {/* ── Capacity ── */}
         {!isExternal && (
-          <div className="border-t border-slate-100 pt-4 mt-4">
+          <div className="border-t border-slate-100 pt-4 mt-4" {...fieldWrapperProps('capacity', !!errors.capacity)}>
             <label className={labelClass}>
               Capacity{' '}
               <span className="text-slate-300 normal-case font-normal">optional</span>
@@ -1089,7 +1125,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
 
         {/* ── XP Points Value ── */}
         {!isExternal && (
-          <div className="border-t border-slate-100 pt-4 mt-4">
+          <div className="border-t border-slate-100 pt-4 mt-4" {...fieldWrapperProps('points_value', !!errors.points_value)}>
             <label className={labelClass}>Attendance XP <span className="text-red normal-case">*</span></label>
             {isLocked ? (
               <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50">
@@ -1128,6 +1164,13 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
             </p>
             <CustomFieldsBuilder customFields={customFields} setCustomFields={setCustomFields} />
           </div>
+        )}
+
+        {/* Validation summary — live count, disappears once every field is fixed */}
+        {errorCount > 0 && (
+          <p role="alert" className="text-md3-label-md text-red bg-red/5 border border-red/20 rounded-xl px-3 py-2">
+            {errorSummary(errorCount)}
+          </p>
         )}
 
         {/* Submit error */}
