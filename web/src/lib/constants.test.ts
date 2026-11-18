@@ -6,7 +6,7 @@ describe('EVENT_XP', () => {
     expect(EVENT_XP.tech_talk).toBe(5)
     expect(EVENT_XP.workshop).toBe(150)
     expect(EVENT_XP.hackathon).toBe(150)
-    expect(EVENT_XP.summit).toBe(500)
+    expect(EVENT_XP.summit).toBe(300)
   })
 
   it('default XP is 5', () => {

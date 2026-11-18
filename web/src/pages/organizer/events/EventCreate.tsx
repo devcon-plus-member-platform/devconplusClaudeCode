@@ -857,11 +857,11 @@ export function OrgEventCreate() {
                   <p className="text-md3-label-md text-red mt-1">{errors.points_value.message}</p>
                 )}
                 <p className="text-md3-label-md text-slate-400 mt-1">
-                  Auto-set based on category — Tech Talk/Social/Networking = 5 pts, Code Camp = 50 pts, Workshop/Brown Bag/Hackathon = 150 pts.
+                  Auto-set based on category — Tech Talk/Social/Networking = {ATTENDANCE_PTS.tech_talk} pts, Code Camp = {ATTENDANCE_PTS.code_camp} pts, Workshop/Brown Bag/Hackathon = {ATTENDANCE_PTS.workshop} pts, Summit = {ATTENDANCE_PTS.summit} pts.
                 </p>
               </div>
 
-              {/* Volunteer XP — temporarily disabled. Default value (500) still submitted via form defaultValues. */}
+              {/* Volunteer XP — temporarily disabled. Default value (DEFAULT_VOLUNTEER_POINTS) still submitted via form defaultValues. */}
               {/* <div>
                 <label className={labelClass}>Volunteer XP</label>
                 <input
@@ -876,7 +876,7 @@ export function OrgEventCreate() {
                   <p className="text-md3-label-md text-red mt-1">{errors.volunteer_points.message}</p>
                 )}
                 <p className="text-md3-label-md text-slate-400 mt-1">
-                  XP awarded on top of attendance XP for members who volunteer at this event. Default: 500 pts.
+                  XP awarded on top of attendance XP for members who volunteer at this event. Default: {DEFAULT_VOLUNTEER_POINTS} pts.
                 </p>
               </div> */}
             </div>

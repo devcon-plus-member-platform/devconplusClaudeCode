@@ -18,6 +18,8 @@ import { z } from 'zod'
 import type { DevconCategory } from '@devcon-plus/supabase'
 
 // ── Points defaults by category ───────────────────────────────────────────────
+// Pre-filled when an officer picks an event type; officers can still edit them.
+// Changing these only affects NEW events — saved events keep their own values.
 export const ATTENDANCE_PTS = {
   tech_talk:   5,
   networking:  5,
@@ -26,10 +28,10 @@ export const ATTENDANCE_PTS = {
   workshop:    150,
   brown_bag:   150,
   hackathon:   150,
-  summit:      500,
+  summit:      300,
 } as const
 
-export const DEFAULT_VOLUNTEER_POINTS = 500
+export const DEFAULT_VOLUNTEER_POINTS = 100
 
 // ── Custom form field types ───────────────────────────────────────────────────
 
