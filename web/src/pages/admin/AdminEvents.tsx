@@ -23,6 +23,7 @@ import {
   type CustomFormField,
   MAX_XP_ADMIN,
   ATTENDANCE_PTS,
+  AttendanceXpGuide,
   DESCRIPTION_MIN_LENGTH,
   DESCRIPTION_MAX_LENGTH,
   inputClass,
@@ -1111,9 +1112,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
                 {errors.points_value && (
                   <p className="text-md3-label-md text-red mt-1">{errors.points_value.message}</p>
                 )}
-                <p className="text-md3-label-md text-slate-400 mt-1">
-                  Auto-set based on category — Tech Talk/Social/Networking = {ATTENDANCE_PTS.tech_talk} pts, Code Camp = {ATTENDANCE_PTS.code_camp} pts, Workshop/Brown Bag/Hackathon = {ATTENDANCE_PTS.workshop} pts, Summit = {ATTENDANCE_PTS.summit} pts.
-                </p>
+                <AttendanceXpGuide category={category} xpCap={MAX_XP_ADMIN} />
               </>
             )}
           </div>

@@ -1,9 +1,9 @@
 export const VOLUNTEER_APPROVAL_POINTS = 35
 
 export const EVENT_XP: Record<string, number> = {
-  tech_talk:  5,
-  social:     5,
-  networking: 5,
+  tech_talk:  10,
+  social:     10,
+  networking: 10,
   code_camp:  50,
   workshop:   150,
   brown_bag:  150,
@@ -11,7 +11,7 @@ export const EVENT_XP: Record<string, number> = {
   summit:     300,
 }
 
-export const DEFAULT_EVENT_XP = 5
+export const DEFAULT_EVENT_XP = 10
 export const VOLUNTEER_BONUS_XP = 100
 
 export const ROLE_DISPLAY_NAMES: Record<string, string> = {

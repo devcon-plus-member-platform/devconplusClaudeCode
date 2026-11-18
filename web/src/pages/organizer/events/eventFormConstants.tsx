@@ -21,9 +21,9 @@ import type { DevconCategory } from '@devcon-plus/supabase'
 // Pre-filled when an officer picks an event type; officers can still edit them.
 // Changing these only affects NEW events — saved events keep their own values.
 export const ATTENDANCE_PTS = {
-  tech_talk:   5,
-  networking:  5,
-  social:      5,
+  tech_talk:   10,
+  networking:  10,
+  social:      10,
   code_camp:   50,
   workshop:    150,
   brown_bag:   150,
@@ -323,6 +323,69 @@ export function SectionHeader({ title }: { title: string }) {
   return (
     <div className="border-t border-slate-100 pt-5">
       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-3">{title}</p>
+    </div>
+  )
+}
+
+// ── AttendanceXpGuide ─────────────────────────────────────────────────────────
+// Suggested Attendance XP per category, shown under the Attendance XP input.
+// Built from ATTENDANCE_PTS + CATEGORY_OPTIONS so it always matches the value
+// that gets pre-filled. Categories with the same points share one row.
+
+interface AttendanceXpTier {
+  points: number
+  categories: FormData['category'][]
+  labels: string[]
+}
+
+const ATTENDANCE_XP_TIERS: AttendanceXpTier[] = CATEGORY_OPTIONS.reduce<AttendanceXpTier[]>(
+  (tiers, opt) => {
+    const points = ATTENDANCE_PTS[opt.value]
+    const tier = tiers.find((t) => t.points === points)
+    if (tier) {
+      tier.categories.push(opt.value)
+      tier.labels.push(opt.label)
+    } else {
+      tiers.push({ points, categories: [opt.value], labels: [opt.label] })
+    }
+    return tiers
+  },
+  [],
+).sort((a, b) => a.points - b.points)
+
+export function AttendanceXpGuide({
+  category,
+  xpCap,
+}: {
+  /** Currently selected category — its row is highlighted. */
+  category: FormData['category'] | undefined
+  /** Role ceiling; the pre-filled value is capped to it, so the guide is too. */
+  xpCap: number
+}) {
+  return (
+    <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+      <p className="text-md3-label-md font-semibold text-slate-700">Suggested points</p>
+      <p className="text-md3-label-sm text-slate-400 mb-2">
+        Filled in when you pick a category. You can still change it.
+      </p>
+      <dl className="space-y-0.5">
+        {ATTENDANCE_XP_TIERS.map((tier) => {
+          const active = category !== undefined && tier.categories.includes(category)
+          return (
+            <div
+              key={tier.points}
+              className={`flex items-center justify-between gap-3 rounded-lg px-2 py-1 ${active ? 'bg-blue/10' : ''}`}
+            >
+              <dt className={`text-md3-label-md ${active ? 'text-blue font-semibold' : 'text-slate-500'}`}>
+                {tier.labels.join(', ')}
+              </dt>
+              <dd className={`text-md3-label-md shrink-0 tabular-nums ${active ? 'text-blue font-bold' : 'text-slate-700 font-semibold'}`}>
+                {Math.min(tier.points, xpCap)} pts
+              </dd>
+            </div>
+          )
+        })}
+      </dl>
     </div>
   )
 }
