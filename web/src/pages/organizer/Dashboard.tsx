@@ -4,6 +4,8 @@ import { CheckCircleOutline, BellOutline, AddCircleOutline, HeartOutline, BookOu
 import { motion, AnimatePresence } from 'framer-motion'
 import { ApprovalCard, type Registration } from '../../components/ApprovalCard'
 import { VolunteerApprovalCard } from '../../components/VolunteerApprovalCard'
+import ConfirmDialog from '../../components/ConfirmDialog'
+import type { OrgVolunteerApplication } from '../../stores/useOrgVolunteerStore'
 import { useOrganizerUser } from '../../stores/useOrgAuthStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useEventsStore } from '../../stores/useEventsStore'
@@ -14,6 +16,50 @@ import { OFFICER_CATEGORY_META } from '../../lib/officerResources'
 import logoMark from '../../assets/logos/logo-mark.svg'
 
 type TabId = 'approvals' | 'volunteers'
+type VolunteerAction = 'approve' | 'reject' | 'revert'
+
+/** Wording for the "are you sure?" popup shown before each volunteer action. */
+function volunteerConfirmCopy(
+  action: VolunteerAction,
+  app: OrgVolunteerApplication,
+  event: { points_value?: number | null; volunteer_points?: number | null } | undefined,
+) {
+  const name = app.member_name || 'this member'
+  switch (action) {
+    case 'approve': {
+      const total = event ? (event.points_value ?? 0) + (event.volunteer_points ?? 0) : null
+      return {
+        title: `Approve ${name} as a volunteer?`,
+        message: total !== null
+          ? `They will receive ${total.toLocaleString()} pts (attendance + volunteer bonus) for ${app.event_title}.`
+          : `They will receive the attendance + volunteer bonus points for ${app.event_title}.`,
+        confirmLabel: 'Approve',
+        tone: 'primary' as const,
+      }
+    }
+    case 'reject':
+      return {
+        title: `Reject ${name}'s application?`,
+        message: `They will not volunteer at ${app.event_title}. You can undo this later.`,
+        confirmLabel: 'Reject',
+        tone: 'danger' as const,
+      }
+    case 'revert':
+      return app.status === 'approved'
+        ? {
+            title: `Undo approval for ${name}?`,
+            message: 'Their application goes back to pending. Points already awarded are not taken back.',
+            confirmLabel: 'Undo approval',
+            tone: 'danger' as const,
+          }
+        : {
+            title: `Undo rejection for ${name}?`,
+            message: 'Their application goes back to pending so you can review it again.',
+            confirmLabel: 'Undo rejection',
+            tone: 'primary' as const,
+          }
+  }
+}
 
 // Flower-of-life / Clover pattern matching Figma branding
 const TILE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><circle cx="0" cy="0" r="30" stroke="white" stroke-width="0.8" stroke-opacity="0.10" fill="none"/><circle cx="60" cy="0" r="30" stroke="white" stroke-width="0.8" stroke-opacity="0.10" fill="none"/><circle cx="0" cy="60" r="30" stroke="white" stroke-width="0.8" stroke-opacity="0.10" fill="none"/><circle cx="60" cy="60" r="30" stroke="white" stroke-width="0.8" stroke-opacity="0.10" fill="none"/><circle cx="30" cy="30" r="30" stroke="white" stroke-width="0.8" stroke-opacity="0.10" fill="none"/></svg>`
@@ -37,6 +83,9 @@ export function OrgDashboard() {
   const [registrations, setRegistrations] = useState<Registration[]>([])
   const [membersCount, setMembersCount] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
+  // Volunteer Approve / Reject / Undo open a confirmation first; the write runs on Confirm.
+  const [volunteerConfirm, setVolunteerConfirm] = useState<{ app: OrgVolunteerApplication; action: VolunteerAction } | null>(null)
+  const [volunteerActionRunning, setVolunteerActionRunning] = useState(false)
 
   const chapterId = profile?.chapter_id ?? null
 
@@ -107,6 +156,28 @@ export function OrgDashboard() {
   const pendingRegistrations = registrations.filter((r) => r.status === 'pending')
   const pendingVolunteers = volunteerApps.filter((a) => a.status === 'pending')
   const totalPending = pendingRegistrations.length + pendingVolunteers.length
+
+  const askVolunteerAction = (id: string, action: VolunteerAction) => {
+    const app = volunteerApps.find((a) => a.id === id)
+    if (app) setVolunteerConfirm({ app, action })
+  }
+  const runVolunteerAction = async () => {
+    if (!volunteerConfirm || volunteerActionRunning) return
+    const { app, action } = volunteerConfirm
+    setVolunteerActionRunning(true)
+    if (action === 'approve') await approveApplication(app.id)
+    else if (action === 'reject') await rejectApplication(app.id)
+    else await revertApplication(app.id)
+    setVolunteerActionRunning(false)
+    setVolunteerConfirm(null)
+  }
+  const volunteerCopy = volunteerConfirm
+    ? volunteerConfirmCopy(
+        volunteerConfirm.action,
+        volunteerConfirm.app,
+        events.find((e) => e.id === volunteerConfirm.app.event_id),
+      )
+    : null
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-50">
@@ -377,9 +448,9 @@ export function OrgDashboard() {
                       <motion.div key={app.id} variants={cardItem}>
                         <VolunteerApprovalCard
                           application={app}
-                          onApprove={(id) => void approveApplication(id)}
-                          onReject={(id) => void rejectApplication(id)}
-                          onRevert={(id) => void revertApplication(id)}
+                          onApprove={(id) => askVolunteerAction(id, 'approve')}
+                          onReject={(id) => askVolunteerAction(id, 'reject')}
+                          onRevert={(id) => askVolunteerAction(id, 'revert')}
                         />
                       </motion.div>
                     ))}
@@ -390,6 +461,18 @@ export function OrgDashboard() {
           )}
         </AnimatePresence>
       </motion.div>
+
+      {volunteerCopy && (
+        <ConfirmDialog
+          title={volunteerCopy.title}
+          message={volunteerCopy.message}
+          confirmLabel={volunteerCopy.confirmLabel}
+          tone={volunteerCopy.tone}
+          loading={volunteerActionRunning}
+          onConfirm={() => void runVolunteerAction()}
+          onCancel={() => { if (!volunteerActionRunning) setVolunteerConfirm(null) }}
+        />
+      )}
     </div>
   )
 }
