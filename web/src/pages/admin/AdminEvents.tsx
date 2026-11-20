@@ -28,8 +28,8 @@ import {
   DESCRIPTION_MAX_LENGTH,
   inputClass,
   labelClass,
-  categoryOptionsFor,
-  DEVCON_PROGRAM_OPTIONS,
+  CategoryPicker,
+  ProgramPicker,
   VISIBILITY_OPTIONS,
   DEFAULT_VOLUNTEER_POINTS,
   TAG_MAX_LENGTH,
@@ -636,26 +636,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
             control={control}
             name="devcon_category"
             render={({ field }) => (
-              <div className="flex flex-wrap gap-2">
-                {DEVCON_PROGRAM_OPTIONS.map((opt) => {
-                  const isSelected = field.value === opt.value
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => field.onChange(opt.value)}
-                      style={isSelected ? { backgroundColor: opt.hex, borderColor: opt.hex } : undefined}
-                      className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                        isSelected
-                          ? opt.darkText ? 'text-slate-900' : 'text-white'
-                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  )
-                })}
-              </div>
+              <ProgramPicker value={field.value} onChange={field.onChange} />
             )}
           />
           {errors.devcon_category && (
@@ -851,22 +832,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
             control={control}
             name="category"
             render={({ field }) => (
-              <div className="flex flex-wrap gap-2">
-                {categoryOptionsFor(field.value).map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => field.onChange(opt.value)}
-                    className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                      field.value === opt.value
-                        ? 'bg-blue text-white border-blue'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              <CategoryPicker value={field.value} onChange={field.onChange} xpCap={MAX_XP_ADMIN} />
             )}
           />
           {errors.category && (

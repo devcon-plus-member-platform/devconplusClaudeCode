@@ -156,35 +156,44 @@ export const labelClass = 'block text-md3-label-md font-bold uppercase tracking-
 
 // ── Options ───────────────────────────────────────────────────────────────────
 
-// Keep in order of lowest to highest default points (a test enforces it).
-export const CATEGORY_OPTIONS: { value: FormData['category']; label: string }[] = [
+interface CategoryOption {
+  value: FormData['category']
+  label: string
+}
+
+// Categories offered for new events, in picker order: lowest to highest default
+// points, with "Others" last (a test enforces it).
+export const CATEGORY_OPTIONS: CategoryOption[] = [
   { value: 'meetup',             label: 'Meetup / Geek Up'           },
   { value: 'workshop',           label: 'Workshop / Talks'           },
   { value: 'volunteer_training', label: 'Chapter Volunteer Training' },
   { value: 'meeting',            label: 'Meeting'                    },
   { value: 'code_camp',          label: 'Code Camp'                  },
   { value: 'hq_training',        label: 'Internal HQ Training'       },
-  { value: 'other',              label: 'Others'                     },
   { value: 'hackathon',          label: 'Hackathon'                  },
   { value: 'summit',             label: 'Summit'                     },
+  { value: 'other',              label: 'Others'                     },
 ]
 
-const LEGACY_CATEGORY_OPTIONS: { value: FormData['category']; label: string }[] = [
-  { value: 'tech_talk',  label: 'Tech Talk (old)'  },
-  { value: 'brown_bag',  label: 'Brown Bag (old)'  },
-  { value: 'social',     label: 'Social (old)'     },
-  { value: 'networking', label: 'Networking (old)' },
+const LEGACY_CATEGORY_OPTIONS: CategoryOption[] = [
+  { value: 'tech_talk',  label: 'Tech Talk'  },
+  { value: 'brown_bag',  label: 'Brown Bag'  },
+  { value: 'social',     label: 'Social'     },
+  { value: 'networking', label: 'Networking' },
 ]
+
+/** Display name for any category, including older ones. */
+export function categoryLabel(value: FormData['category']): string {
+  return [...CATEGORY_OPTIONS, ...LEGACY_CATEGORY_OPTIONS].find((o) => o.value === value)?.label ?? value
+}
 
 /**
- * Category picker options. An event saved with an older category keeps that
- * category visible (and selected) so editing it never hides its current value.
+ * Picker options. An event saved with an older category keeps it visible (and
+ * selected), marked "(old)", so editing the event never hides its current value.
  */
-export function categoryOptionsFor(
-  current: FormData['category'] | undefined,
-): { value: FormData['category']; label: string }[] {
+export function categoryOptionsFor(current: FormData['category'] | undefined): CategoryOption[] {
   const legacy = LEGACY_CATEGORY_OPTIONS.find((o) => o.value === current)
-  return legacy ? [...CATEGORY_OPTIONS, legacy] : CATEGORY_OPTIONS
+  return legacy ? [...CATEGORY_OPTIONS, { ...legacy, label: `${legacy.label} (old)` }] : CATEGORY_OPTIONS
 }
 
 export const DEVCON_PROGRAM_OPTIONS: {
@@ -367,48 +376,114 @@ export function SectionHeader({ title }: { title: string }) {
   )
 }
 
+// ── Pill styles shared by the single-choice pickers ───────────────────────────
+
+const PILL_BASE =
+  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors'
+const PILL_IDLE = 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
+
+// ── ProgramPicker ─────────────────────────────────────────────────────────────
+// Single choice of DEVCON program. Each pill carries the program's color as a
+// dot, and fills with that color once selected.
+
+export function ProgramPicker({
+  value,
+  onChange,
+}: {
+  value: DevconCategory | null | undefined
+  onChange: (value: DevconCategory) => void
+}) {
+  return (
+    <div role="radiogroup" aria-label="DEVCON Program" className="flex flex-wrap gap-2">
+      {DEVCON_PROGRAM_OPTIONS.map((opt) => {
+        const selected = value === opt.value
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onChange(opt.value)}
+            style={selected ? { backgroundColor: opt.hex, borderColor: opt.hex } : undefined}
+            className={`${PILL_BASE} ${
+              selected ? (opt.darkText ? 'text-slate-900' : 'text-white') : PILL_IDLE
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: selected ? 'currentColor' : opt.hex }}
+            />
+            {opt.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// ── CategoryPicker ────────────────────────────────────────────────────────────
+// Single choice of event category, with each category's default attendance
+// points on the pill (capped to the role limit, like the pre-fill).
+
+export function CategoryPicker({
+  value,
+  onChange,
+  xpCap,
+}: {
+  value: FormData['category'] | undefined
+  onChange: (value: FormData['category']) => void
+  /** Role ceiling; the pre-filled value is capped to it, so the pills are too. */
+  xpCap: number
+}) {
+  return (
+    <div role="radiogroup" aria-label="Category" className="flex flex-wrap gap-2">
+      {categoryOptionsFor(value).map((opt) => {
+        const selected = value === opt.value
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onChange(opt.value)}
+            className={`${PILL_BASE} ${selected ? 'bg-blue text-white border-blue' : PILL_IDLE}`}
+          >
+            {opt.label}
+            <span className={`font-medium tabular-nums ${selected ? 'text-white/80' : 'text-slate-400'}`}>
+              {Math.min(ATTENDANCE_PTS[opt.value], xpCap)} pts
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 // ── AttendanceXpGuide ─────────────────────────────────────────────────────────
-// Suggested Attendance XP per category, shown under the Attendance XP input.
-// Built from ATTENDANCE_PTS + CATEGORY_OPTIONS so it always matches the value
-// that gets pre-filled. One row per category, lowest to highest (same order as the picker).
+// One-line hint under the Attendance XP input. Each category's points are shown
+// on the category pills, so this only confirms the selected one.
 
 export function AttendanceXpGuide({
   category,
   xpCap,
 }: {
-  /** Currently selected category — its row is highlighted. */
   category: FormData['category'] | undefined
-  /** Role ceiling; the pre-filled value is capped to it, so the guide is too. */
+  /** Role ceiling; the pre-filled value is capped to it, so the hint is too. */
   xpCap: number
 }) {
   return (
-    <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
-      <p className="text-md3-label-md font-semibold text-slate-700">Suggested points</p>
-      <p className="text-md3-label-sm text-slate-400 mb-2">
-        Filled in when you pick a category. You can still change it.
-      </p>
-      <dl className="space-y-0.5">
-        {CATEGORY_OPTIONS.map((opt) => {
-          const active = opt.value === category
-          return (
-            <div
-              key={opt.value}
-              className={`flex items-center justify-between gap-3 rounded-lg px-2 py-1 ${active ? 'bg-blue/10' : ''}`}
-            >
-              <dt className={`text-md3-label-md ${active ? 'text-blue font-semibold' : 'text-slate-500'}`}>
-                {opt.label}
-              </dt>
-              <dd className={`text-md3-label-md shrink-0 tabular-nums ${active ? 'text-blue font-bold' : 'text-slate-700 font-semibold'}`}>
-                {Math.min(ATTENDANCE_PTS[opt.value], xpCap)} pts
-              </dd>
-            </div>
-          )
-        })}
-      </dl>
-      <p className="text-md3-label-sm text-slate-400 mt-2 px-2">
-        Volunteers get +{DEFAULT_VOLUNTEER_POINTS} pts on top of the event&apos;s points.
-      </p>
-    </div>
+    <p className="text-md3-label-md text-slate-400 mt-1">
+      {category ? (
+        <>
+          Suggested for {categoryLabel(category)}:{' '}
+          <span className="font-semibold text-slate-700">{Math.min(ATTENDANCE_PTS[category], xpCap)} pts</span>.{' '}
+        </>
+      ) : (
+        'Pick a category to fill in its suggested points. '
+      )}
+      Volunteers get +{DEFAULT_VOLUNTEER_POINTS} pts on top.
+    </p>
   )
 }
 
