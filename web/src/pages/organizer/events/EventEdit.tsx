@@ -19,7 +19,7 @@ import {
   type CustomFormField,
   inputClass,
   labelClass,
-  CATEGORY_OPTIONS,
+  categoryOptionsFor,
   DEVCON_PROGRAM_OPTIONS,
   VISIBILITY_OPTIONS,
   ATTENDANCE_PTS,
@@ -554,7 +554,7 @@ export function OrgEventEdit() {
                 name="category"
                 render={({ field }) => (
                   <div className="flex flex-wrap gap-2">
-                    {CATEGORY_OPTIONS.map((opt) => (
+                    {categoryOptionsFor(field.value).map((opt) => (
                       <button
                         key={opt.value}
                         type="button"

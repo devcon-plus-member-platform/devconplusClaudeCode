@@ -19,7 +19,7 @@ import {
   type CustomFormField,
   inputClass,
   labelClass,
-  CATEGORY_OPTIONS,
+  categoryOptionsFor,
   DEVCON_PROGRAM_OPTIONS,
   VISIBILITY_OPTIONS,
   ATTENDANCE_PTS,
@@ -123,7 +123,7 @@ export function OrgEventCreate() {
       end_date:          (draft.end_date           as string)  ?? '',
       category:          (draft.category           as FormData['category']) ?? undefined,
       devcon_category:   (draft.devcon_category    as FormData['devcon_category']) ?? undefined,
-      points_value:      (draft.points_value       as number)  ?? ATTENDANCE_PTS.tech_talk,
+      points_value:      (draft.points_value       as number)  ?? ATTENDANCE_PTS.meetup,
       volunteer_points:  (draft.volunteer_points   as number)  ?? DEFAULT_VOLUNTEER_POINTS,
       requires_approval: (draft.requires_approval  as boolean) ?? false,
       is_chapter_locked: (draft.is_chapter_locked  as boolean) ?? true,
@@ -527,7 +527,7 @@ export function OrgEventCreate() {
                 name="category"
                 render={({ field }) => (
                   <div className="flex flex-wrap gap-2">
-                    {CATEGORY_OPTIONS.map((opt) => (
+                    {categoryOptionsFor(field.value).map((opt) => (
                       <button
                         key={opt.value}
                         type="button"

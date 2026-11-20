@@ -17,21 +17,48 @@ import {
 import { z } from 'zod'
 import type { DevconCategory } from '@devcon-plus/supabase'
 
+// ── Event categories ──────────────────────────────────────────────────────────
+// Offered when creating or editing an event.
+const CURRENT_CATEGORIES = [
+  'meetup',
+  'workshop',
+  'volunteer_training',
+  'meeting',
+  'code_camp',
+  'hq_training',
+  'other',
+  'hackathon',
+  'summit',
+] as const
+
+// Older categories. Still valid (existing events use them, and the DB + server
+// accept them) but no longer offered for new events.
+const LEGACY_CATEGORIES = ['tech_talk', 'brown_bag', 'social', 'networking'] as const
+
+type CategoryValue = (typeof CURRENT_CATEGORIES)[number] | (typeof LEGACY_CATEGORIES)[number]
+
 // ── Points defaults by category ───────────────────────────────────────────────
 // Pre-filled when an officer picks an event type; officers can still edit them.
 // Changing these only affects NEW events — saved events keep their own values.
-export const ATTENDANCE_PTS = {
-  tech_talk:   10,
-  networking:  10,
-  social:      10,
-  code_camp:   50,
-  workshop:    150,
-  brown_bag:   150,
-  hackathon:   150,
-  summit:      300,
-} as const
+export const ATTENDANCE_PTS: Record<CategoryValue, number> = {
+  meetup:             50,
+  workshop:           50,
+  code_camp:          100,
+  hackathon:          150,
+  summit:             200,
+  volunteer_training: 50,
+  hq_training:        100,
+  meeting:            50,
+  other:              100,
+  // Legacy — same points as the category that replaced them.
+  tech_talk:          50,  // → Workshop / Talks
+  brown_bag:          50,  // → Workshop / Talks
+  social:             50,  // → Meetup / Geek Up
+  networking:         50,  // → Meetup / Geek Up
+}
 
-export const DEFAULT_VOLUNTEER_POINTS = 100
+// Volunteers earn this on top of the event's attendance points.
+export const DEFAULT_VOLUNTEER_POINTS = 50
 
 // ── Custom form field types ───────────────────────────────────────────────────
 
@@ -73,16 +100,9 @@ export function makeEventSchema(xpMax: number) {
     location: z.string().min(2, 'Location is required').max(200, 'Location must be under 200 characters'),
     event_date: z.string().min(1, 'Start date is required'),
     end_date: z.string().optional(),
-    category: z.enum([
-      'tech_talk',
-      'hackathon',
-      'workshop',
-      'brown_bag',
-      'summit',
-      'social',
-      'networking',
-      'code_camp',
-    ], { required_error: 'Category is required' }),
+    category: z.enum([...CURRENT_CATEGORIES, ...LEGACY_CATEGORIES], {
+      required_error: 'Category is required',
+    }),
     devcon_category: z.enum(['devcon', 'she', 'kids', 'campus']).optional().nullable(),
     tags: z.array(z.string().max(TAG_MAX_LENGTH)).max(10).default([]),
     visibility: z.enum(['public', 'unlisted', 'draft']).default('public'),
@@ -136,16 +156,36 @@ export const labelClass = 'block text-md3-label-md font-bold uppercase tracking-
 
 // ── Options ───────────────────────────────────────────────────────────────────
 
+// Keep in order of lowest to highest default points (a test enforces it).
 export const CATEGORY_OPTIONS: { value: FormData['category']; label: string }[] = [
-  { value: 'tech_talk',  label: 'Tech Talk'  },
-  { value: 'hackathon',  label: 'Hackathon'  },
-  { value: 'workshop',   label: 'Workshop'   },
-  { value: 'brown_bag',  label: 'Brown Bag'  },
-  { value: 'code_camp',  label: 'Code Camp'  },
-  { value: 'summit',     label: 'Summit'     },
-  { value: 'social',     label: 'Social'     },
-  { value: 'networking', label: 'Networking' },
+  { value: 'meetup',             label: 'Meetup / Geek Up'           },
+  { value: 'workshop',           label: 'Workshop / Talks'           },
+  { value: 'volunteer_training', label: 'Chapter Volunteer Training' },
+  { value: 'meeting',            label: 'Meeting'                    },
+  { value: 'code_camp',          label: 'Code Camp'                  },
+  { value: 'hq_training',        label: 'Internal HQ Training'       },
+  { value: 'other',              label: 'Others'                     },
+  { value: 'hackathon',          label: 'Hackathon'                  },
+  { value: 'summit',             label: 'Summit'                     },
 ]
+
+const LEGACY_CATEGORY_OPTIONS: { value: FormData['category']; label: string }[] = [
+  { value: 'tech_talk',  label: 'Tech Talk (old)'  },
+  { value: 'brown_bag',  label: 'Brown Bag (old)'  },
+  { value: 'social',     label: 'Social (old)'     },
+  { value: 'networking', label: 'Networking (old)' },
+]
+
+/**
+ * Category picker options. An event saved with an older category keeps that
+ * category visible (and selected) so editing it never hides its current value.
+ */
+export function categoryOptionsFor(
+  current: FormData['category'] | undefined,
+): { value: FormData['category']; label: string }[] {
+  const legacy = LEGACY_CATEGORY_OPTIONS.find((o) => o.value === current)
+  return legacy ? [...CATEGORY_OPTIONS, legacy] : CATEGORY_OPTIONS
+}
 
 export const DEVCON_PROGRAM_OPTIONS: {
   value: DevconCategory
@@ -330,28 +370,7 @@ export function SectionHeader({ title }: { title: string }) {
 // ── AttendanceXpGuide ─────────────────────────────────────────────────────────
 // Suggested Attendance XP per category, shown under the Attendance XP input.
 // Built from ATTENDANCE_PTS + CATEGORY_OPTIONS so it always matches the value
-// that gets pre-filled. Categories with the same points share one row.
-
-interface AttendanceXpTier {
-  points: number
-  categories: FormData['category'][]
-  labels: string[]
-}
-
-const ATTENDANCE_XP_TIERS: AttendanceXpTier[] = CATEGORY_OPTIONS.reduce<AttendanceXpTier[]>(
-  (tiers, opt) => {
-    const points = ATTENDANCE_PTS[opt.value]
-    const tier = tiers.find((t) => t.points === points)
-    if (tier) {
-      tier.categories.push(opt.value)
-      tier.labels.push(opt.label)
-    } else {
-      tiers.push({ points, categories: [opt.value], labels: [opt.label] })
-    }
-    return tiers
-  },
-  [],
-).sort((a, b) => a.points - b.points)
+// that gets pre-filled. One row per category, lowest to highest (same order as the picker).
 
 export function AttendanceXpGuide({
   category,
@@ -369,23 +388,26 @@ export function AttendanceXpGuide({
         Filled in when you pick a category. You can still change it.
       </p>
       <dl className="space-y-0.5">
-        {ATTENDANCE_XP_TIERS.map((tier) => {
-          const active = category !== undefined && tier.categories.includes(category)
+        {CATEGORY_OPTIONS.map((opt) => {
+          const active = opt.value === category
           return (
             <div
-              key={tier.points}
+              key={opt.value}
               className={`flex items-center justify-between gap-3 rounded-lg px-2 py-1 ${active ? 'bg-blue/10' : ''}`}
             >
               <dt className={`text-md3-label-md ${active ? 'text-blue font-semibold' : 'text-slate-500'}`}>
-                {tier.labels.join(', ')}
+                {opt.label}
               </dt>
               <dd className={`text-md3-label-md shrink-0 tabular-nums ${active ? 'text-blue font-bold' : 'text-slate-700 font-semibold'}`}>
-                {Math.min(tier.points, xpCap)} pts
+                {Math.min(ATTENDANCE_PTS[opt.value], xpCap)} pts
               </dd>
             </div>
           )
         })}
       </dl>
+      <p className="text-md3-label-sm text-slate-400 mt-2 px-2">
+        Volunteers get +{DEFAULT_VOLUNTEER_POINTS} pts on top of the event&apos;s points.
+      </p>
     </div>
   )
 }

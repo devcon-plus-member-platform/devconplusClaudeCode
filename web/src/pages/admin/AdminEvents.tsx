@@ -28,7 +28,7 @@ import {
   DESCRIPTION_MAX_LENGTH,
   inputClass,
   labelClass,
-  CATEGORY_OPTIONS,
+  categoryOptionsFor,
   DEVCON_PROGRAM_OPTIONS,
   VISIBILITY_OPTIONS,
   DEFAULT_VOLUNTEER_POINTS,
@@ -320,7 +320,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
           location:          hasDraft ? (draft.location as string) ?? (event.location ?? '') : (event.location ?? ''),
           event_date:        hasDraft ? (draft.event_date as string) ?? toDatetimeLocalValue(event.event_date) : toDatetimeLocalValue(event.event_date),
           end_date:          hasDraft ? (draft.end_date as string) ?? toDatetimeLocalValue(event.end_date) : toDatetimeLocalValue(event.end_date),
-          category:          hasDraft ? (draft.category as EventFormData['category']) ?? (event.category ?? 'tech_talk') : (event.category ?? 'tech_talk'),
+          category:          hasDraft ? (draft.category as EventFormData['category']) ?? (event.category ?? 'workshop') : (event.category ?? 'workshop'),
           devcon_category:   hasDraft ? (draft.devcon_category as EventFormData['devcon_category']) ?? (event.devcon_category ?? undefined) : (event.devcon_category ?? undefined),
           visibility:        hasDraft ? (draft.visibility as EventFormData['visibility']) ?? (event.visibility ?? 'public') : (event.visibility ?? 'public'),
           is_free:           hasDraft ? (draft.is_free as boolean) ?? (event.is_free ?? true) : (event.is_free ?? true),
@@ -342,7 +342,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
           end_date:          (draft.end_date as string) ?? '',
           category:          (draft.category as EventFormData['category']) ?? undefined,
           devcon_category:   (draft.devcon_category as EventFormData['devcon_category']) ?? undefined,
-          points_value:      (draft.points_value as number) ?? 200,
+          points_value:      (draft.points_value as number) ?? ATTENDANCE_PTS.meetup,
           volunteer_points:  (draft.volunteer_points as number) ?? DEFAULT_VOLUNTEER_POINTS,
           requires_approval: (draft.requires_approval as boolean) ?? false,
           is_chapter_locked: (draft.is_chapter_locked as boolean) ?? true,
@@ -852,7 +852,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
             name="category"
             render={({ field }) => (
               <div className="flex flex-wrap gap-2">
-                {CATEGORY_OPTIONS.map((opt) => (
+                {categoryOptionsFor(field.value).map((opt) => (
                   <button
                     key={opt.value}
                     type="button"
