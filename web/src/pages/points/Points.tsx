@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { TicketOutline, Microphone2Outline, HandHeartOutline, CupHotOutline, HeartOutline, ShareOutline, UsersGroupRoundedOutline, StarOutline, BoltOutline, CopyOutline, CheckCircleOutline } from 'solar-icon-set'
+import { TicketOutline, Microphone2Outline, HandHeartOutline, CupHotOutline, HeartOutline, ShareOutline, UsersGroupRoundedOutline, StarOutline, BoltOutline, CopyOutline, CheckCircleOutline, AltArrowRightOutline } from 'solar-icon-set'
 import type { SolarIcon } from '../../lib/icons'
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -168,6 +168,27 @@ export default function Points() {
             animate="visible"
             exit={{ opacity: 0, transition: { duration: 0.1 } }}
           >
+            {/* Missions — links to its own page */}
+            {tab === 'earn' && (
+              <motion.button
+                variants={cardItem}
+                whileTap={{ scale: 0.97 }}
+                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+                onClick={() => navigate('/missions')}
+                className="w-full bg-white rounded-2xl shadow-card p-4 flex items-center gap-3 text-left"
+              >
+                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+                  <BoltOutline color="rgb(var(--color-primary))" size={20} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-slate-900 text-md3-body-md">Complete Missions</p>
+                  <p className="text-md3-label-md text-slate-400 mt-0.5">Points vary by mission</p>
+                </div>
+                <span className="text-md3-label-md font-bold text-primary shrink-0">View</span>
+                <AltArrowRightOutline color="#94A3B8" size={16} />
+              </motion.button>
+            )}
+
             {earnItems.map((item) => (
               <motion.div
                 key={item.label}
