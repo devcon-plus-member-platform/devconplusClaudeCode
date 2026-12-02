@@ -10,6 +10,10 @@ import {
   ConfettiOutline,
   UsersGroupRoundedOutline,
   LaptopOutline,
+  HandHeartOutline,
+  SquareAcademicCapOutline,
+  ChatRoundDotsOutline,
+  WidgetOutline,
 } from 'solar-icon-set'
 import type { Event, EventCategory } from '@devcon-plus/supabase'
 import type { SolarIcon } from '../lib/icons'
@@ -20,14 +24,20 @@ import { resolveEventTheme } from '../lib/eventTheme'
 import logoHorizontal from '../assets/logos/logo-horizontal.svg'
 
 const CATEGORY_META: Record<EventCategory, { label: string; icon: SolarIcon }> = {
-  tech_talk: { label: 'Tech Talk', icon: Microphone2Outline },
+  meetup: { label: 'Meetup / Geek Up', icon: UsersGroupRoundedOutline },
+  workshop: { label: 'Workshop / Talks', icon: NotebookOutline },
+  code_camp: { label: 'Code Camp', icon: LaptopOutline },
   hackathon: { label: 'Hackathon', icon: CodeSquareOutline },
-  workshop: { label: 'Workshop', icon: NotebookOutline },
-  brown_bag: { label: 'Brown Bag', icon: CupHotOutline },
   summit: { label: 'Summit', icon: FlagOutline },
+  volunteer_training: { label: 'Chapter Volunteer Training', icon: HandHeartOutline },
+  hq_training: { label: 'Internal HQ Training', icon: SquareAcademicCapOutline },
+  meeting: { label: 'Meeting', icon: ChatRoundDotsOutline },
+  other: { label: 'Others', icon: WidgetOutline },
+  // Legacy categories (older events)
+  tech_talk: { label: 'Tech Talk', icon: Microphone2Outline },
+  brown_bag: { label: 'Brown Bag', icon: CupHotOutline },
   social: { label: 'Social', icon: ConfettiOutline },
   networking: { label: 'Networking', icon: UsersGroupRoundedOutline },
-  code_camp: { label: 'Code Camp', icon: LaptopOutline },
 }
 
 /** Soft dot-grid texture used across the app on primary-colored surfaces. */

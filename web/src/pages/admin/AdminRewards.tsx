@@ -196,6 +196,8 @@ export default function AdminRewards() {
   // ── Claims state ──────────────────────────────────────────────────────────
   const [pinSearch, setPinSearch] = useState('')
   const [refundTargetId, setRefundTargetId] = useState<string | null>(null)
+  // Approve opens a confirmation first (it marks the reward as handed over).
+  const [approveTargetId, setApproveTargetId] = useState<string | null>(null)
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
   const [claimsError, setClaimsError] = useState<string | null>(null)
 
@@ -369,12 +371,14 @@ export default function AdminRewards() {
 
   // ── Claims handlers ───────────────────────────────────────────────────────
 
-  const handleApprove = async (claimId: string) => {
-    setActionLoadingId(claimId)
+  const handleApproveConfirm = async () => {
+    if (!approveTargetId) return
+    setActionLoadingId(approveTargetId)
     setClaimsError(null)
-    const result = await approveClaim(claimId)
+    const result = await approveClaim(approveTargetId)
     if (!result.success) setClaimsError(result.error ?? 'Failed to approve claim.')
     setActionLoadingId(null)
+    setApproveTargetId(null)
   }
 
   const handleRefundConfirm = async () => {
@@ -400,6 +404,10 @@ export default function AdminRewards() {
   const refundTarget = useMemo(
     () => allRedemptions.find((r) => r.id === refundTargetId) ?? null,
     [allRedemptions, refundTargetId]
+  )
+  const approveTarget = useMemo(
+    () => allRedemptions.find((r) => r.id === approveTargetId) ?? null,
+    [allRedemptions, approveTargetId]
   )
 
   const searchTrimmed = pinSearch.trim()
@@ -589,7 +597,7 @@ export default function AdminRewards() {
                         <ClaimRow
                           key={claim.id}
                           claim={claim}
-                          onApprove={(id) => { void handleApprove(id) }}
+                          onApprove={(id) => setApproveTargetId(id)}
                           onRefund={(id) => setRefundTargetId(id)}
                           actionLoadingId={actionLoadingId}
                           isHighlighted={matchedClaimId === claim.id}
@@ -747,6 +755,18 @@ export default function AdminRewards() {
           label="reward"
           onConfirm={() => void handleDelete(confirmDeleteId)}
           onCancel={() => setConfirmDeleteId(null)}
+        />
+      )}
+
+      {approveTarget && (
+        <ConfirmDialog
+          title="Approve this claim?"
+          message={`Only approve once ${approveTarget.member_name} has received their ${approveTarget.reward_name}. The claim will be marked as claimed.`}
+          confirmLabel="Approve"
+          tone="primary"
+          loading={actionLoadingId === approveTarget.id}
+          onConfirm={() => { void handleApproveConfirm() }}
+          onCancel={() => { if (actionLoadingId !== approveTarget.id) setApproveTargetId(null) }}
         />
       )}
 

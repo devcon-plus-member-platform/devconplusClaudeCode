@@ -35,6 +35,7 @@ import JobDetail from './pages/jobs/JobDetail'
 import Points from './pages/points/Points'
 import PointsHistory from './pages/points/PointsHistory'
 import Rewards from './pages/rewards/Rewards'
+import Missions from './pages/missions/Missions'
 import NewsDetail from './pages/news/NewsDetail'
 import Profile from './pages/profile/Profile'
 import MyQR from './pages/profile/MyQR'
@@ -107,6 +108,7 @@ export const router = createBrowserRouter([
       { path: '/points/history',            element: <PointsHistory /> },
       { path: '/news/:id',                  element: <NewsDetail /> },
       { path: '/rewards',                   element: <Rewards /> },
+      { path: '/missions',                  element: <Missions /> },
       { path: '/profile',                   element: <Profile /> },
       { path: '/qr',                        element: <MyQR /> },
       { path: '/profile/edit',              element: <ProfileEdit /> },
@@ -195,6 +197,8 @@ export const router = createBrowserRouter([
       // Organizers see the same rewards experience as members — catalog + redemption.
       // Reward management (add/edit/remove, claim approval) lives in /admin/rewards.
       { path: '/organizer/rewards',                      element: <Rewards /> },
+      // Same Missions page as members, kept inside the organizer layout.
+      { path: '/organizer/missions',                     element: <Missions /> },
       { path: '/organizer/profile',                      element: <OrgProfile /> },
       { path: '/organizer/profile/edit',                 element: <OrgProfileEdit /> },
       { path: '/organizer/profile/co-organizers',        element: <OrgCoOrganizers /> },

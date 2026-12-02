@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
-import { HomeOutline, GiftOutline, CalendarOutline, CaseOutline, UserOutline } from 'solar-icon-set'
+import { HomeOutline, GiftOutline, CalendarOutline, CaseOutline, UserOutline, BoltOutline } from 'solar-icon-set'
 import { motion } from 'framer-motion'
 import { useAuthStore } from '../stores/useAuthStore'
 import { useEventsStore } from '../stores/useEventsStore'
@@ -29,7 +29,7 @@ let hasShownDesktopToast = false
 // to sign-in (they assume `user` is non-null and bail out with `return null`).
 const GUEST_EXACT_PATHS = ['/events']
 // Matched as an exact path or a prefix (so '/jobs' also covers '/jobs/:id').
-const GUEST_PREFIX_PATHS = ['/jobs', '/rewards']
+const GUEST_PREFIX_PATHS = ['/jobs', '/rewards', '/missions']
 const isGuestPath = (pathname: string) =>
   GUEST_EXACT_PATHS.includes(pathname) ||
   GUEST_PREFIX_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
@@ -38,6 +38,9 @@ export default function MemberLayout() {
   const { user } = useAuthStore()
   const navigate = useNavigate()
   const location = useLocation()
+  // Missions has no bottom-nav slot on phones; it's opened from Rewards, so the
+  // Rewards tab stays lit there. (The desktop sidebar has its own Missions item.)
+  const onMissionsPage = location.pathname === '/missions' || location.pathname.startsWith('/missions/')
   const scrollRef = useRef<HTMLDivElement>(null)
   const fetchEvents = useEventsStore((s) => s.fetchEvents)
   const fetchRegistrations = useEventsStore((s) => s.fetchRegistrations)
@@ -265,12 +268,12 @@ export default function MemberLayout() {
             <NavLink
               to="/rewards"
               className={({ isActive }) =>
-                `px-3 py-1.5 transition-colors ${isActive ? 'text-primary' : 'text-slate-400'}`
+                `px-3 py-1.5 transition-colors ${isActive || onMissionsPage ? 'text-primary' : 'text-slate-400'}`
               }
             >
               {({ isActive }) => (
                 <motion.div
-                  className={`flex flex-col items-center gap-0.5 ${isActive ? 'text-primary' : 'text-slate-400'}`}
+                  className={`flex flex-col items-center gap-0.5 ${isActive || onMissionsPage ? 'text-primary' : 'text-slate-400'}`}
                   whileTap={{ scale: 0.88 }}
                   transition={{ type: 'spring', stiffness: 400, damping: 20 }}
                 >
@@ -379,6 +382,18 @@ export default function MemberLayout() {
             >
               <GiftOutline className="w-4 h-4 shrink-0" />
               Rewards
+            </NavLink>
+
+            <NavLink
+              to="/missions"
+              className={({ isActive }) =>
+                `flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-md3-body-md font-medium transition-colors ${
+                  isActive ? 'bg-white/20 text-white' : 'text-white/70 hover:bg-white/10 hover:text-white'
+                }`
+              }
+            >
+              <BoltOutline color="white" size={16} className="shrink-0" />
+              Missions
             </NavLink>
 
             <NavLink

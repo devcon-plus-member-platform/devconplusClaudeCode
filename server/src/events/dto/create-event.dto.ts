@@ -15,8 +15,10 @@ import {
 } from 'class-validator';
 
 const CATEGORIES = [
-  'tech_talk', 'hackathon', 'workshop', 'brown_bag',
-  'code_camp', 'summit', 'social', 'networking',
+  'meetup', 'workshop', 'code_camp', 'hackathon', 'summit',
+  'volunteer_training', 'hq_training', 'meeting', 'other',
+  // Legacy — kept valid so older events and older app versions still save.
+  'tech_talk', 'brown_bag', 'social', 'networking',
 ] as const;
 
 const DEVCON_CATEGORIES = ['devcon', 'she', 'kids', 'campus'] as const;

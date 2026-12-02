@@ -16,20 +16,50 @@ import {
 } from 'solar-icon-set'
 import { z } from 'zod'
 import type { DevconCategory } from '@devcon-plus/supabase'
+import { fieldWrapperProps } from '../../../lib/formErrors'
+
+// ── Event categories ──────────────────────────────────────────────────────────
+// Offered when creating or editing an event.
+const CURRENT_CATEGORIES = [
+  'meetup',
+  'workshop',
+  'volunteer_training',
+  'meeting',
+  'code_camp',
+  'hq_training',
+  'other',
+  'hackathon',
+  'summit',
+] as const
+
+// Older categories. Still valid (existing events use them, and the DB + server
+// accept them) but no longer offered for new events.
+const LEGACY_CATEGORIES = ['tech_talk', 'brown_bag', 'social', 'networking'] as const
+
+type CategoryValue = (typeof CURRENT_CATEGORIES)[number] | (typeof LEGACY_CATEGORIES)[number]
 
 // ── Points defaults by category ───────────────────────────────────────────────
-export const ATTENDANCE_PTS = {
-  tech_talk:   5,
-  networking:  5,
-  social:      5,
-  code_camp:   50,
-  workshop:    150,
-  brown_bag:   150,
-  hackathon:   150,
-  summit:      500,
-} as const
+// Pre-filled when an officer picks an event type; officers can still edit them.
+// Changing these only affects NEW events — saved events keep their own values.
+export const ATTENDANCE_PTS: Record<CategoryValue, number> = {
+  meetup:             50,
+  workshop:           50,
+  code_camp:          100,
+  hackathon:          150,
+  summit:             200,
+  volunteer_training: 50,
+  hq_training:        100,
+  meeting:            50,
+  other:              100,
+  // Legacy — same points as the category that replaced them.
+  tech_talk:          50,  // → Workshop / Talks
+  brown_bag:          50,  // → Workshop / Talks
+  social:             50,  // → Meetup / Geek Up
+  networking:         50,  // → Meetup / Geek Up
+}
 
-export const DEFAULT_VOLUNTEER_POINTS = 500
+// Volunteers earn this on top of the event's attendance points.
+export const DEFAULT_VOLUNTEER_POINTS = 50
 
 // ── Custom form field types ───────────────────────────────────────────────────
 
@@ -71,16 +101,9 @@ export function makeEventSchema(xpMax: number) {
     location: z.string().min(2, 'Location is required').max(200, 'Location must be under 200 characters'),
     event_date: z.string().min(1, 'Start date is required'),
     end_date: z.string().optional(),
-    category: z.enum([
-      'tech_talk',
-      'hackathon',
-      'workshop',
-      'brown_bag',
-      'summit',
-      'social',
-      'networking',
-      'code_camp',
-    ], { required_error: 'Category is required' }),
+    category: z.enum([...CURRENT_CATEGORIES, ...LEGACY_CATEGORIES], {
+      required_error: 'Category is required',
+    }),
     devcon_category: z.enum(['devcon', 'she', 'kids', 'campus']).optional().nullable(),
     tags: z.array(z.string().max(TAG_MAX_LENGTH)).max(10).default([]),
     visibility: z.enum(['public', 'unlisted', 'draft']).default('public'),
@@ -134,16 +157,45 @@ export const labelClass = 'block text-md3-label-md font-bold uppercase tracking-
 
 // ── Options ───────────────────────────────────────────────────────────────────
 
-export const CATEGORY_OPTIONS: { value: FormData['category']; label: string }[] = [
+interface CategoryOption {
+  value: FormData['category']
+  label: string
+}
+
+// Categories offered for new events, in picker order: lowest to highest default
+// points, with "Others" last (a test enforces it).
+export const CATEGORY_OPTIONS: CategoryOption[] = [
+  { value: 'meetup',             label: 'Meetup / Geek Up'           },
+  { value: 'workshop',           label: 'Workshop / Talks'           },
+  { value: 'volunteer_training', label: 'Chapter Volunteer Training' },
+  { value: 'meeting',            label: 'Meeting'                    },
+  { value: 'code_camp',          label: 'Code Camp'                  },
+  { value: 'hq_training',        label: 'Internal HQ Training'       },
+  { value: 'hackathon',          label: 'Hackathon'                  },
+  { value: 'summit',             label: 'Summit'                     },
+  { value: 'other',              label: 'Others'                     },
+]
+
+const LEGACY_CATEGORY_OPTIONS: CategoryOption[] = [
   { value: 'tech_talk',  label: 'Tech Talk'  },
-  { value: 'hackathon',  label: 'Hackathon'  },
-  { value: 'workshop',   label: 'Workshop'   },
   { value: 'brown_bag',  label: 'Brown Bag'  },
-  { value: 'code_camp',  label: 'Code Camp'  },
-  { value: 'summit',     label: 'Summit'     },
   { value: 'social',     label: 'Social'     },
   { value: 'networking', label: 'Networking' },
 ]
+
+/** Display name for any category, including older ones. */
+export function categoryLabel(value: FormData['category']): string {
+  return [...CATEGORY_OPTIONS, ...LEGACY_CATEGORY_OPTIONS].find((o) => o.value === value)?.label ?? value
+}
+
+/**
+ * Picker options. An event saved with an older category keeps it visible (and
+ * selected), marked "(old)", so editing the event never hides its current value.
+ */
+export function categoryOptionsFor(current: FormData['category'] | undefined): CategoryOption[] {
+  const legacy = LEGACY_CATEGORY_OPTIONS.find((o) => o.value === current)
+  return legacy ? [...CATEGORY_OPTIONS, { ...legacy, label: `${legacy.label} (old)` }] : CATEGORY_OPTIONS
+}
 
 export const DEVCON_PROGRAM_OPTIONS: {
   value: DevconCategory
@@ -217,7 +269,7 @@ export function TicketPriceField({
       </div>
 
       {!isFree && (
-        <div className="mt-3">
+        <div className="mt-3" {...fieldWrapperProps('ticket_price_php', !!errors.ticket_price_php)}>
           <label className={labelClass}>Price (PHP)</label>
           <div className="relative">
             <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-md3-body-md text-slate-400 pointer-events-none">
@@ -292,7 +344,7 @@ export function NoShowBufferField({
       </div>
 
       {enabled && (
-        <div className="mt-3">
+        <div className="mt-3" {...fieldWrapperProps('no_show_buffer', !!errors.no_show_buffer)}>
           <label className={labelClass}>No-Show Buffer</label>
           <input
             {...register('no_show_buffer')}
@@ -322,6 +374,117 @@ export function SectionHeader({ title }: { title: string }) {
     <div className="border-t border-slate-100 pt-5">
       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-3">{title}</p>
     </div>
+  )
+}
+
+// ── Pill styles shared by the single-choice pickers ───────────────────────────
+
+const PILL_BASE =
+  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors'
+const PILL_IDLE = 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
+
+// ── ProgramPicker ─────────────────────────────────────────────────────────────
+// Single choice of DEVCON program. Each pill carries the program's color as a
+// dot, and fills with that color once selected.
+
+export function ProgramPicker({
+  value,
+  onChange,
+}: {
+  value: DevconCategory | null | undefined
+  onChange: (value: DevconCategory) => void
+}) {
+  return (
+    <div role="radiogroup" aria-label="DEVCON Program" className="flex flex-wrap gap-2">
+      {DEVCON_PROGRAM_OPTIONS.map((opt) => {
+        const selected = value === opt.value
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onChange(opt.value)}
+            style={selected ? { backgroundColor: opt.hex, borderColor: opt.hex } : undefined}
+            className={`${PILL_BASE} ${
+              selected ? (opt.darkText ? 'text-slate-900' : 'text-white') : PILL_IDLE
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: selected ? 'currentColor' : opt.hex }}
+            />
+            {opt.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// ── CategoryPicker ────────────────────────────────────────────────────────────
+// Single choice of event category, with each category's default attendance
+// points on the pill (capped to the role limit, like the pre-fill).
+
+export function CategoryPicker({
+  value,
+  onChange,
+  xpCap,
+}: {
+  value: FormData['category'] | undefined
+  onChange: (value: FormData['category']) => void
+  /** Role ceiling; the pre-filled value is capped to it, so the pills are too. */
+  xpCap: number
+}) {
+  return (
+    <div role="radiogroup" aria-label="Category" className="flex flex-wrap gap-2">
+      {categoryOptionsFor(value).map((opt) => {
+        const selected = value === opt.value
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onChange(opt.value)}
+            className={`${PILL_BASE} ${selected ? 'bg-blue text-white border-blue' : PILL_IDLE}`}
+          >
+            {opt.label}
+            <span className={`font-medium tabular-nums ${selected ? 'text-white/80' : 'text-slate-400'}`}>
+              {Math.min(ATTENDANCE_PTS[opt.value], xpCap)} pts
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// ── AttendanceXpGuide ─────────────────────────────────────────────────────────
+// One-line hint under the Attendance XP input. Each category's points are shown
+// on the category pills, so this only confirms the selected one.
+
+export function AttendanceXpGuide({
+  category,
+  xpCap,
+}: {
+  category: FormData['category'] | undefined
+  /** Role ceiling; the pre-filled value is capped to it, so the hint is too. */
+  xpCap: number
+}) {
+  return (
+    <p className="text-md3-label-md text-slate-400 mt-1">
+      {category ? (
+        <>
+          Suggested for {categoryLabel(category)}:{' '}
+          <span className="font-semibold text-slate-700">{Math.min(ATTENDANCE_PTS[category], xpCap)} pts</span>.{' '}
+        </>
+      ) : (
+        'Pick a category to fill in its suggested points. '
+      )}
+      Volunteers get +{DEFAULT_VOLUNTEER_POINTS} pts on top.
+    </p>
   )
 }
 
