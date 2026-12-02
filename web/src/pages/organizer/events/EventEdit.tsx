@@ -20,10 +20,11 @@ import {
   type CustomFormField,
   inputClass,
   labelClass,
-  CATEGORY_OPTIONS,
-  DEVCON_PROGRAM_OPTIONS,
+  CategoryPicker,
+  ProgramPicker,
   VISIBILITY_OPTIONS,
   ATTENDANCE_PTS,
+  AttendanceXpGuide,
   DEFAULT_VOLUNTEER_POINTS,
   TAG_MAX_LENGTH,
   DESCRIPTION_MAX_LENGTH,
@@ -533,26 +534,7 @@ export function OrgEventEdit() {
                 control={control}
                 name="devcon_category"
                 render={({ field }) => (
-                  <div className="flex flex-wrap gap-2">
-                    {DEVCON_PROGRAM_OPTIONS.map((opt) => {
-                      const isSelected = field.value === opt.value
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => field.onChange(opt.value)}
-                          style={isSelected ? { backgroundColor: opt.hex, borderColor: opt.hex } : undefined}
-                          className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                            isSelected
-                              ? opt.darkText ? 'text-slate-900' : 'text-white'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <ProgramPicker value={field.value} onChange={field.onChange} />
                 )}
               />
               {errors.devcon_category && <p className="text-md3-label-md text-red mt-1">{errors.devcon_category.message}</p>}
@@ -564,22 +546,7 @@ export function OrgEventEdit() {
                 control={control}
                 name="category"
                 render={({ field }) => (
-                  <div className="flex flex-wrap gap-2">
-                    {CATEGORY_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => field.onChange(opt.value)}
-                        className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                          field.value === opt.value
-                            ? 'bg-blue text-white border-blue'
-                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                  <CategoryPicker value={field.value} onChange={field.onChange} xpCap={XP_CAP} />
                 )}
               />
               {errors.category && <p className="text-md3-label-md text-red mt-1">{errors.category.message}</p>}
@@ -796,9 +763,7 @@ export function OrgEventEdit() {
                   step={1}
                 />
                 {errors.points_value && <p className="text-md3-label-md text-red mt-1">{errors.points_value.message}</p>}
-                <p className="text-md3-label-md text-slate-400 mt-1">
-                  Auto-set based on category — Tech Talk/Social/Networking = 5 pts, Code Camp = 50 pts, Workshop/Brown Bag/Hackathon = 150 pts.
-                </p>
+                <AttendanceXpGuide category={category} xpCap={XP_CAP} />
               </div>
 
               {/* Volunteer XP — temporarily disabled. Existing value still submitted
@@ -815,7 +780,7 @@ export function OrgEventEdit() {
                 />
                 {errors.volunteer_points && <p className="text-md3-label-md text-red mt-1">{errors.volunteer_points.message}</p>}
                 <p className="text-md3-label-md text-slate-400 mt-1">
-                  XP awarded on top of attendance XP for members who volunteer at this event. Default: 500 pts.
+                  XP awarded on top of attendance XP for members who volunteer at this event. Default: {DEFAULT_VOLUNTEER_POINTS} pts.
                 </p>
               </div>
               */}

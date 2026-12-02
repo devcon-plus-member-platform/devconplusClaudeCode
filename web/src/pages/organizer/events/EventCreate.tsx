@@ -20,10 +20,11 @@ import {
   type CustomFormField,
   inputClass,
   labelClass,
-  CATEGORY_OPTIONS,
-  DEVCON_PROGRAM_OPTIONS,
+  CategoryPicker,
+  ProgramPicker,
   VISIBILITY_OPTIONS,
   ATTENDANCE_PTS,
+  AttendanceXpGuide,
   DEFAULT_VOLUNTEER_POINTS,
   TAG_MAX_LENGTH,
   DESCRIPTION_MAX_LENGTH,
@@ -127,7 +128,7 @@ export function OrgEventCreate() {
       end_date:          (draft.end_date           as string)  ?? '',
       category:          (draft.category           as FormData['category']) ?? undefined,
       devcon_category:   (draft.devcon_category    as FormData['devcon_category']) ?? undefined,
-      points_value:      (draft.points_value       as number)  ?? 5,
+      points_value:      (draft.points_value       as number)  ?? ATTENDANCE_PTS.meetup,
       volunteer_points:  (draft.volunteer_points   as number)  ?? DEFAULT_VOLUNTEER_POINTS,
       requires_approval: (draft.requires_approval  as boolean) ?? false,
       is_chapter_locked: (draft.is_chapter_locked  as boolean) ?? true,
@@ -528,26 +529,7 @@ export function OrgEventCreate() {
                 control={control}
                 name="devcon_category"
                 render={({ field }) => (
-                  <div className="flex flex-wrap gap-2">
-                    {DEVCON_PROGRAM_OPTIONS.map((opt) => {
-                      const isSelected = field.value === opt.value
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => field.onChange(opt.value)}
-                          style={isSelected ? { backgroundColor: opt.hex, borderColor: opt.hex } : undefined}
-                          className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                            isSelected
-                              ? opt.darkText ? 'text-slate-900' : 'text-white'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <ProgramPicker value={field.value} onChange={field.onChange} />
                 )}
               />
               {errors.devcon_category && (
@@ -562,22 +544,7 @@ export function OrgEventCreate() {
                 control={control}
                 name="category"
                 render={({ field }) => (
-                  <div className="flex flex-wrap gap-2">
-                    {CATEGORY_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => field.onChange(opt.value)}
-                        className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                          field.value === opt.value
-                            ? 'bg-blue text-white border-blue'
-                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                  <CategoryPicker value={field.value} onChange={field.onChange} xpCap={XP_CAP} />
                 )}
               />
               {errors.category && (
@@ -893,12 +860,10 @@ export function OrgEventCreate() {
                 {errors.points_value && (
                   <p className="text-md3-label-md text-red mt-1">{errors.points_value.message}</p>
                 )}
-                <p className="text-md3-label-md text-slate-400 mt-1">
-                  Auto-set based on category — Tech Talk/Social/Networking = 5 pts, Code Camp = 50 pts, Workshop/Brown Bag/Hackathon = 150 pts.
-                </p>
+                <AttendanceXpGuide category={category} xpCap={XP_CAP} />
               </div>
 
-              {/* Volunteer XP — temporarily disabled. Default value (500) still submitted via form defaultValues. */}
+              {/* Volunteer XP — temporarily disabled. Default value (DEFAULT_VOLUNTEER_POINTS) still submitted via form defaultValues. */}
               {/* <div>
                 <label className={labelClass}>Volunteer XP</label>
                 <input
@@ -913,7 +878,7 @@ export function OrgEventCreate() {
                   <p className="text-md3-label-md text-red mt-1">{errors.volunteer_points.message}</p>
                 )}
                 <p className="text-md3-label-md text-slate-400 mt-1">
-                  XP awarded on top of attendance XP for members who volunteer at this event. Default: 500 pts.
+                  XP awarded on top of attendance XP for members who volunteer at this event. Default: {DEFAULT_VOLUNTEER_POINTS} pts.
                 </p>
               </div> */}
             </div>

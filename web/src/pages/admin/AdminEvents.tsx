@@ -24,12 +24,13 @@ import {
   type CustomFormField,
   MAX_XP_ADMIN,
   ATTENDANCE_PTS,
+  AttendanceXpGuide,
   DESCRIPTION_MIN_LENGTH,
   DESCRIPTION_MAX_LENGTH,
   inputClass,
   labelClass,
-  CATEGORY_OPTIONS,
-  DEVCON_PROGRAM_OPTIONS,
+  CategoryPicker,
+  ProgramPicker,
   VISIBILITY_OPTIONS,
   DEFAULT_VOLUNTEER_POINTS,
   TAG_MAX_LENGTH,
@@ -324,7 +325,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
           location:          hasDraft ? (draft.location as string) ?? (event.location ?? '') : (event.location ?? ''),
           event_date:        hasDraft ? (draft.event_date as string) ?? toDatetimeLocalValue(event.event_date) : toDatetimeLocalValue(event.event_date),
           end_date:          hasDraft ? (draft.end_date as string) ?? toDatetimeLocalValue(event.end_date) : toDatetimeLocalValue(event.end_date),
-          category:          hasDraft ? (draft.category as EventFormData['category']) ?? (event.category ?? 'tech_talk') : (event.category ?? 'tech_talk'),
+          category:          hasDraft ? (draft.category as EventFormData['category']) ?? (event.category ?? 'workshop') : (event.category ?? 'workshop'),
           devcon_category:   hasDraft ? (draft.devcon_category as EventFormData['devcon_category']) ?? (event.devcon_category ?? undefined) : (event.devcon_category ?? undefined),
           visibility:        hasDraft ? (draft.visibility as EventFormData['visibility']) ?? (event.visibility ?? 'public') : (event.visibility ?? 'public'),
           is_free:           hasDraft ? (draft.is_free as boolean) ?? (event.is_free ?? true) : (event.is_free ?? true),
@@ -346,7 +347,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
           end_date:          (draft.end_date as string) ?? '',
           category:          (draft.category as EventFormData['category']) ?? undefined,
           devcon_category:   (draft.devcon_category as EventFormData['devcon_category']) ?? undefined,
-          points_value:      (draft.points_value as number) ?? 200,
+          points_value:      (draft.points_value as number) ?? ATTENDANCE_PTS.meetup,
           volunteer_points:  (draft.volunteer_points as number) ?? DEFAULT_VOLUNTEER_POINTS,
           requires_approval: (draft.requires_approval as boolean) ?? false,
           is_chapter_locked: (draft.is_chapter_locked as boolean) ?? true,
@@ -671,26 +672,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
             control={control}
             name="devcon_category"
             render={({ field }) => (
-              <div className="flex flex-wrap gap-2">
-                {DEVCON_PROGRAM_OPTIONS.map((opt) => {
-                  const isSelected = field.value === opt.value
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => field.onChange(opt.value)}
-                      style={isSelected ? { backgroundColor: opt.hex, borderColor: opt.hex } : undefined}
-                      className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                        isSelected
-                          ? opt.darkText ? 'text-slate-900' : 'text-white'
-                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  )
-                })}
-              </div>
+              <ProgramPicker value={field.value} onChange={field.onChange} />
             )}
           />
           {errors.devcon_category && (
@@ -886,22 +868,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
             control={control}
             name="category"
             render={({ field }) => (
-              <div className="flex flex-wrap gap-2">
-                {CATEGORY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => field.onChange(opt.value)}
-                    className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                      field.value === opt.value
-                        ? 'bg-blue text-white border-blue'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              <CategoryPicker value={field.value} onChange={field.onChange} xpCap={MAX_XP_ADMIN} />
             )}
           />
           {errors.category && (
@@ -1147,9 +1114,7 @@ function EventSlideOverForm({ mode, event, chapters, onClose, onSaved }: SlideOv
                 {errors.points_value && (
                   <p className="text-md3-label-md text-red mt-1">{errors.points_value.message}</p>
                 )}
-                <p className="text-md3-label-md text-slate-400 mt-1">
-                  Auto-set based on category — Tech Talk/Social/Networking = 5 pts, Code Camp = 50 pts, Workshop/Brown Bag/Hackathon = 150 pts.
-                </p>
+                <AttendanceXpGuide category={category} xpCap={MAX_XP_ADMIN} />
               </>
             )}
           </div>
