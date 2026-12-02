@@ -16,6 +16,7 @@ import {
 } from 'solar-icon-set'
 import { z } from 'zod'
 import type { DevconCategory } from '@devcon-plus/supabase'
+import { fieldWrapperProps } from '../../../lib/formErrors'
 
 // ── Points defaults by category ───────────────────────────────────────────────
 export const ATTENDANCE_PTS = {
@@ -217,7 +218,7 @@ export function TicketPriceField({
       </div>
 
       {!isFree && (
-        <div className="mt-3">
+        <div className="mt-3" {...fieldWrapperProps('ticket_price_php', !!errors.ticket_price_php)}>
           <label className={labelClass}>Price (PHP)</label>
           <div className="relative">
             <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-md3-body-md text-slate-400 pointer-events-none">
@@ -292,7 +293,7 @@ export function NoShowBufferField({
       </div>
 
       {enabled && (
-        <div className="mt-3">
+        <div className="mt-3" {...fieldWrapperProps('no_show_buffer', !!errors.no_show_buffer)}>
           <label className={labelClass}>No-Show Buffer</label>
           <input
             {...register('no_show_buffer')}
