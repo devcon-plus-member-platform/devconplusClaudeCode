@@ -283,7 +283,7 @@ useEffect(() => {
       } catch { /* already joined or error — navigate anyway */ }
       setIsStartingMission(p => ({ ...p, [missionId]: false }))
     }
-    navigate('/rewards', { state: { expandMissionId: missionId } })
+    navigate('/missions', { state: { expandMissionId: missionId } })
   }
 
   return (
@@ -569,7 +569,7 @@ useEffect(() => {
         <section>
           <div className="flex items-center justify-between mb-4">
             <p className="font-proxima font-bold text-[18px] text-black">Missions</p>
-            <button onClick={() => navigate('/rewards')} className="flex gap-1 items-center">
+            <button onClick={() => navigate('/missions')} className="flex gap-1 items-center">
               <p className="font-proxima text-slate-900 text-[12px] tracking-[0.96px] uppercase">MORE</p>
               <AltArrowRightOutline className="w-3 h-3" color="#64748B" />
             </button>
@@ -623,7 +623,7 @@ useEffect(() => {
                   <motion.div
                     key={mission.id}
                     variants={cardItem}
-                    onClick={() => navigate('/rewards', { state: { expandMissionId: mission.id } })}
+                    onClick={() => navigate('/missions', { state: { expandMissionId: mission.id } })}
                     className="w-full bg-white border border-slate-200 rounded-2xl shadow-[0px_0px_8px_0px_rgba(0,0,0,0.1)] text-left cursor-pointer"
                     whileTap={{ scale: 0.98 }}
                   >

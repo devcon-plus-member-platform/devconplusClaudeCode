@@ -1,11 +1,12 @@
-import { useRef, useState, useEffect, useMemo } from 'react'
+import { useRef, useState, useEffect, useMemo, type BaseSyntheticEvent } from 'react'
 import { useFormDraft } from '../../../hooks/useFormDraft'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeftOutline } from 'solar-icon-set'
 import { motion } from 'framer-motion'
-import { useForm, Controller } from 'react-hook-form'
+import { useForm, Controller, type FieldErrors } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { fadeUp, staggerContainer } from '../../../lib/animation'
+import { errorSummary, fieldWrapperProps, formOf, scrollToFirstError } from '../../../lib/formErrors'
 import { fromDatetimeLocalValue } from '../../../lib/dates'
 import { useEventsStore } from '../../../stores/useEventsStore'
 import { useAuthStore } from '../../../stores/useAuthStore'
@@ -19,10 +20,11 @@ import {
   type CustomFormField,
   inputClass,
   labelClass,
-  CATEGORY_OPTIONS,
-  DEVCON_PROGRAM_OPTIONS,
+  CategoryPicker,
+  ProgramPicker,
   VISIBILITY_OPTIONS,
   ATTENDANCE_PTS,
+  AttendanceXpGuide,
   DEFAULT_VOLUNTEER_POINTS,
   TAG_MAX_LENGTH,
   DESCRIPTION_MAX_LENGTH,
@@ -111,9 +113,13 @@ export function OrgEventCreate() {
     setValue,
     control,
     getValues,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<FormData>({
     resolver: zodResolver(eventSchema),
+    // We scroll to the first error ourselves (scrollToFirstError) so dropdowns,
+    // program/category pills and the description editor are reached too.
+    shouldFocusError: false,
     defaultValues: {
       title:             (draft.title             as string)  ?? '',
       description:       (draft.description       as string)  ?? '',
@@ -122,7 +128,7 @@ export function OrgEventCreate() {
       end_date:          (draft.end_date           as string)  ?? '',
       category:          (draft.category           as FormData['category']) ?? undefined,
       devcon_category:   (draft.devcon_category    as FormData['devcon_category']) ?? undefined,
-      points_value:      (draft.points_value       as number)  ?? 5,
+      points_value:      (draft.points_value       as number)  ?? ATTENDANCE_PTS.meetup,
       volunteer_points:  (draft.volunteer_points   as number)  ?? DEFAULT_VOLUNTEER_POINTS,
       requires_approval: (draft.requires_approval  as boolean) ?? false,
       is_chapter_locked: (draft.is_chapter_locked  as boolean) ?? true,
@@ -136,6 +142,9 @@ export function OrgEventCreate() {
       tags:              [],
     },
   })
+
+  // Fields currently flagged (schema + create-only checks + external URL).
+  const errorCount = Object.keys(errors).length + (externalUrlError ? 1 : 0)
 
   const isFree     = watch('is_free')
   const category   = watch('category')
@@ -215,30 +224,59 @@ export function OrgEventCreate() {
 
   // ── Submit ────────────────────────────────────────────────────────────────
 
-  const onSubmit = async (data: FormData) => {
-    if (!data.devcon_category) {
-      setSubmitError('Please select a DEVCON Program.')
+  // Required-on-create checks the shared schema can't express (Edit Event allows
+  // legacy events without a program). Flags each failing field inline and
+  // returns the names of the fields that failed.
+  const checkCreateOnlyFields = (values: FormData): string[] => {
+    const invalid: string[] = []
+    if (!values.devcon_category) {
+      setError('devcon_category', { type: 'manual', message: 'Please select a DEVCON Program.' })
+      invalid.push('devcon_category')
+    }
+    if (isAdmin && !values.chapter_id) {
+      setError('chapter_id', { type: 'manual', message: 'Please select a chapter or HQ.' })
+      invalid.push('chapter_id')
+    }
+    if (isExternal && !urlIsTba) {
+      const url = externalUrl.trim()
+      let urlError: string | null = null
+      if (!url) {
+        urlError = 'Enter a valid URL or switch to TBA.'
+      } else {
+        try {
+          new URL(url)
+        } catch {
+          urlError = 'Please enter a valid URL (e.g. https://example.com).'
+        }
+      }
+      if (urlError) {
+        setExternalUrlError(urlError)
+        invalid.push('external_url')
+      }
+    }
+    return invalid
+  }
+
+  // Save pressed with schema errors: flag the create-only fields too, so every
+  // problem shows at once, then take the officer to the first one.
+  const onInvalid = (formErrors: FieldErrors<FormData>, submitEvent?: BaseSyntheticEvent) => {
+    setSubmitError(null)
+    const extra = checkCreateOnlyFields(getValues())
+    scrollToFirstError([...Object.keys(formErrors), ...extra], formOf(submitEvent))
+  }
+
+  const onSubmit = async (data: FormData, submitEvent?: BaseSyntheticEvent) => {
+    const invalid = checkCreateOnlyFields(data)
+    // `!data.devcon_category` is already covered by `invalid`; repeated here so
+    // TypeScript narrows it to non-null for the payload below.
+    if (invalid.length > 0 || !data.devcon_category) {
+      setSubmitError(null)
+      scrollToFirstError(invalid, formOf(submitEvent))
       return
     }
     if (!isAdmin && !user?.chapter_id) {
       setSubmitError('Your account is not linked to a chapter. Contact an admin.')
       return
-    }
-    if (isAdmin && !data.chapter_id) {
-      setSubmitError('Please select a chapter or HQ.')
-      return
-    }
-    if (isExternal && !urlIsTba) {
-      if (!externalUrl.trim()) {
-        setExternalUrlError('Enter a valid URL or switch to TBA.')
-        return
-      }
-      try {
-        new URL(externalUrl.trim())
-      } catch {
-        setExternalUrlError('Please enter a valid URL (e.g. https://example.com).')
-        return
-      }
     }
     setSubmitError(null)
     setExternalUrlError(null)
@@ -362,7 +400,7 @@ export function OrgEventCreate() {
 
       <motion.form
         noValidate
-        onSubmit={handleSubmit(onSubmit)}
+        onSubmit={handleSubmit(onSubmit, onInvalid)}
         className="p-4 space-y-5 md:max-w-2xl md:mx-auto"
         variants={staggerContainer}
         initial="hidden"
@@ -372,7 +410,7 @@ export function OrgEventCreate() {
         <motion.div variants={fadeUp}>
           <SectionHeader title="Event Details" />
           <div className="space-y-4">
-            <div>
+            <div {...fieldWrapperProps('title', !!errors.title)}>
               <label className={labelClass}>Event Title <span className="text-red normal-case">*</span></label>
               <input
                 {...register('title')}
@@ -384,7 +422,7 @@ export function OrgEventCreate() {
               )}
             </div>
 
-            <div>
+            <div {...fieldWrapperProps('description', !!errors.description)}>
               <label className={labelClass}>Description <span className="text-red normal-case">*</span></label>
               <Controller
                 name="description"
@@ -434,7 +472,7 @@ export function OrgEventCreate() {
         <motion.div variants={fadeUp}>
           <SectionHeader title="Categorization" />
           <div className="space-y-4">
-            <div>
+            <div {...fieldWrapperProps('chapter_id', !!errors.chapter_id)}>
               <label className={labelClass}>Chapter <span className="text-red normal-case">*</span></label>
               <select
                 {...register('chapter_id')}
@@ -483,7 +521,7 @@ export function OrgEventCreate() {
             </div>
 
             {/* DEVCON Program */}
-            <div>
+            <div {...fieldWrapperProps('devcon_category', !!errors.devcon_category)}>
               <label className={labelClass}>
                 DEVCON Program <span className="text-red normal-case">*</span>
               </label>
@@ -491,26 +529,7 @@ export function OrgEventCreate() {
                 control={control}
                 name="devcon_category"
                 render={({ field }) => (
-                  <div className="flex flex-wrap gap-2">
-                    {DEVCON_PROGRAM_OPTIONS.map((opt) => {
-                      const isSelected = field.value === opt.value
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => field.onChange(opt.value)}
-                          style={isSelected ? { backgroundColor: opt.hex, borderColor: opt.hex } : undefined}
-                          className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                            isSelected
-                              ? opt.darkText ? 'text-slate-900' : 'text-white'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <ProgramPicker value={field.value} onChange={field.onChange} />
                 )}
               />
               {errors.devcon_category && (
@@ -519,28 +538,13 @@ export function OrgEventCreate() {
             </div>
 
             {/* Category radio pills */}
-            <div>
+            <div {...fieldWrapperProps('category', !!errors.category)}>
               <label className={labelClass}>Category <span className="text-red normal-case">*</span></label>
               <Controller
                 control={control}
                 name="category"
                 render={({ field }) => (
-                  <div className="flex flex-wrap gap-2">
-                    {CATEGORY_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => field.onChange(opt.value)}
-                        className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                          field.value === opt.value
-                            ? 'bg-blue text-white border-blue'
-                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                  <CategoryPicker value={field.value} onChange={field.onChange} xpCap={XP_CAP} />
                 )}
               />
               {errors.category && (
@@ -587,7 +591,7 @@ export function OrgEventCreate() {
         <motion.div variants={fadeUp}>
           <SectionHeader title="Schedule" />
           <div className="space-y-4">
-            <div>
+            <div {...fieldWrapperProps('location', !!errors.location)}>
               <label className={labelClass}>Location <span className="text-red normal-case">*</span></label>
               <input
                 {...register('location')}
@@ -600,7 +604,7 @@ export function OrgEventCreate() {
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <div>
+              <div {...fieldWrapperProps('event_date', !!errors.event_date)}>
                 <label className={labelClass}>Start Date & Time <span className="text-red normal-case">*</span></label>
                 <input
                   {...register('event_date')}
@@ -612,7 +616,7 @@ export function OrgEventCreate() {
                 )}
               </div>
 
-              <div>
+              <div {...fieldWrapperProps('end_date', !!errors.end_date)}>
                 <label className={labelClass}>End Date & Time</label>
                 <input
                   {...register('end_date')}
@@ -696,7 +700,7 @@ export function OrgEventCreate() {
                     Members will see a "Coming Soon" button until you add the registration link.
                   </p>
                 ) : (
-                  <div>
+                  <div {...fieldWrapperProps('external_url', !!externalUrlError)}>
                     <input
                       type="url"
                       value={externalUrl}
@@ -790,7 +794,7 @@ export function OrgEventCreate() {
 
             {/* Capacity — hidden for external events */}
             {!isExternal && (
-              <div>
+              <div {...fieldWrapperProps('capacity', !!errors.capacity)}>
                 <label className={labelClass}>
                   Capacity <span className="text-slate-300 normal-case font-normal">optional</span>
                 </label>
@@ -843,7 +847,7 @@ export function OrgEventCreate() {
           <motion.div variants={fadeUp}>
             <SectionHeader title="Engagement" />
             <div className="space-y-4">
-              <div>
+              <div {...fieldWrapperProps('points_value', !!errors.points_value)}>
                 <label className={labelClass}>Attendance XP <span className="text-red normal-case">*</span></label>
                 <input
                   {...register('points_value')}
@@ -856,12 +860,10 @@ export function OrgEventCreate() {
                 {errors.points_value && (
                   <p className="text-md3-label-md text-red mt-1">{errors.points_value.message}</p>
                 )}
-                <p className="text-md3-label-md text-slate-400 mt-1">
-                  Auto-set based on category — Tech Talk/Social/Networking = 5 pts, Code Camp = 50 pts, Workshop/Brown Bag/Hackathon = 150 pts.
-                </p>
+                <AttendanceXpGuide category={category} xpCap={XP_CAP} />
               </div>
 
-              {/* Volunteer XP — temporarily disabled. Default value (500) still submitted via form defaultValues. */}
+              {/* Volunteer XP — temporarily disabled. Default value (DEFAULT_VOLUNTEER_POINTS) still submitted via form defaultValues. */}
               {/* <div>
                 <label className={labelClass}>Volunteer XP</label>
                 <input
@@ -876,7 +878,7 @@ export function OrgEventCreate() {
                   <p className="text-md3-label-md text-red mt-1">{errors.volunteer_points.message}</p>
                 )}
                 <p className="text-md3-label-md text-slate-400 mt-1">
-                  XP awarded on top of attendance XP for members who volunteer at this event. Default: 500 pts.
+                  XP awarded on top of attendance XP for members who volunteer at this event. Default: {DEFAULT_VOLUNTEER_POINTS} pts.
                 </p>
               </div> */}
             </div>
@@ -894,6 +896,17 @@ export function OrgEventCreate() {
             setCustomFields={setCustomFields}
           />
         </motion.div>
+
+        {/* Validation summary — live count, disappears once every field is fixed */}
+        {errorCount > 0 && (
+          <motion.p
+            variants={fadeUp}
+            role="alert"
+            className="text-md3-label-md text-red bg-red/5 border border-red/20 rounded-xl px-3 py-2"
+          >
+            {errorSummary(errorCount)}
+          </motion.p>
+        )}
 
         {/* Submit error */}
         {submitError && (

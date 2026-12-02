@@ -1,11 +1,12 @@
-import { useRef, useState, useEffect, useMemo } from 'react'
+import { useRef, useState, useEffect, useMemo, type BaseSyntheticEvent } from 'react'
 import { useNavigate, useParams, Navigate } from 'react-router-dom'
 import { isValidUUID } from '../../../lib/validation'
 import { ArrowLeftOutline, TrashBinTrashOutline } from 'solar-icon-set'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useForm, Controller } from 'react-hook-form'
+import { useForm, Controller, type FieldErrors } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { fadeUp, staggerContainer } from '../../../lib/animation'
+import { errorSummary, fieldWrapperProps, formOf, scrollToFirstError } from '../../../lib/formErrors'
 import { toDatetimeLocalValue, fromDatetimeLocalValue } from '../../../lib/dates'
 import { useEventsStore } from '../../../stores/useEventsStore'
 import { useAuthStore } from '../../../stores/useAuthStore'
@@ -19,10 +20,11 @@ import {
   type CustomFormField,
   inputClass,
   labelClass,
-  CATEGORY_OPTIONS,
-  DEVCON_PROGRAM_OPTIONS,
+  CategoryPicker,
+  ProgramPicker,
   VISIBILITY_OPTIONS,
   ATTENDANCE_PTS,
+  AttendanceXpGuide,
   DEFAULT_VOLUNTEER_POINTS,
   TAG_MAX_LENGTH,
   DESCRIPTION_MAX_LENGTH,
@@ -142,6 +144,9 @@ export function OrgEventEdit() {
     formState: { errors, isSubmitting },
   } = useForm<FormData>({
     resolver: zodResolver(eventSchema),
+    // We scroll to the first error ourselves (scrollToFirstError) so dropdowns,
+    // program/category pills and the description editor are reached too.
+    shouldFocusError: false,
     defaultValues: event
       ? {
           title:             hasDraft ? (draft.title             as string)  ?? event.title             : event.title,
@@ -186,6 +191,8 @@ export function OrgEventEdit() {
           tags:              [],
         },
   })
+
+  const errorCount = Object.keys(errors).length
 
   const isFree    = watch('is_free')
   const category  = watch('category')
@@ -285,6 +292,12 @@ export function OrgEventEdit() {
       setDeleteError('Failed to delete event. Please try again.')
       setIsDeleting(false)
     }
+  }
+
+  // Save pressed with validation errors: take the officer to the first one.
+  const onInvalid = (formErrors: FieldErrors<FormData>, submitEvent?: BaseSyntheticEvent) => {
+    setSubmitError(null)
+    scrollToFirstError(Object.keys(formErrors), formOf(submitEvent))
   }
 
   // ── Submit handler ──────────────────────────────────────────────────────
@@ -441,7 +454,7 @@ export function OrgEventEdit() {
 
       <motion.form
         noValidate
-        onSubmit={handleSubmit(onSubmit)}
+        onSubmit={handleSubmit(onSubmit, onInvalid)}
         className="p-4 space-y-5 md:max-w-2xl md:mx-auto"
         variants={staggerContainer}
         initial="hidden"
@@ -452,12 +465,12 @@ export function OrgEventEdit() {
         <motion.div variants={fadeUp}>
           <SectionHeader title="Event Details" />
           <div className="space-y-4">
-            <div>
+            <div {...fieldWrapperProps('title', !!errors.title)}>
               <label className={labelClass}>Event Title <span className="text-red normal-case">*</span></label>
               <input {...register('title')} className={inputClass} placeholder="e.g. DEVCON Summit Manila 2026" />
               {errors.title && <p className="text-md3-label-md text-red mt-1">{errors.title.message}</p>}
             </div>
-            <div>
+            <div {...fieldWrapperProps('description', !!errors.description)}>
               <label className={labelClass}>Description <span className="text-red normal-case">*</span></label>
               <Controller
                 name="description"
@@ -515,59 +528,25 @@ export function OrgEventEdit() {
         <motion.div variants={fadeUp}>
           <SectionHeader title="Categorization" />
           <div className="space-y-4">
-            <div>
+            <div {...fieldWrapperProps('devcon_category', !!errors.devcon_category)}>
               <label className={labelClass}>DEVCON Program <span className="text-red normal-case">*</span></label>
               <Controller
                 control={control}
                 name="devcon_category"
                 render={({ field }) => (
-                  <div className="flex flex-wrap gap-2">
-                    {DEVCON_PROGRAM_OPTIONS.map((opt) => {
-                      const isSelected = field.value === opt.value
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => field.onChange(opt.value)}
-                          style={isSelected ? { backgroundColor: opt.hex, borderColor: opt.hex } : undefined}
-                          className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                            isSelected
-                              ? opt.darkText ? 'text-slate-900' : 'text-white'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <ProgramPicker value={field.value} onChange={field.onChange} />
                 )}
               />
               {errors.devcon_category && <p className="text-md3-label-md text-red mt-1">{errors.devcon_category.message}</p>}
             </div>
 
-            <div>
+            <div {...fieldWrapperProps('category', !!errors.category)}>
               <label className={labelClass}>Category <span className="text-red normal-case">*</span></label>
               <Controller
                 control={control}
                 name="category"
                 render={({ field }) => (
-                  <div className="flex flex-wrap gap-2">
-                    {CATEGORY_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => field.onChange(opt.value)}
-                        className={`px-3 py-1.5 rounded-full text-md3-label-md font-semibold border transition-colors ${
-                          field.value === opt.value
-                            ? 'bg-blue text-white border-blue'
-                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue hover:text-blue'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                  <CategoryPicker value={field.value} onChange={field.onChange} xpCap={XP_CAP} />
                 )}
               />
               {errors.category && <p className="text-md3-label-md text-red mt-1">{errors.category.message}</p>}
@@ -602,7 +581,7 @@ export function OrgEventEdit() {
         <motion.div variants={fadeUp}>
           <SectionHeader title="Schedule" />
           <div className="space-y-4">
-            <div>
+            <div {...fieldWrapperProps('location', !!errors.location)}>
               <label className={labelClass}>Location <span className="text-red normal-case">*</span></label>
               <input {...register('location')} className={inputClass} placeholder="Venue or Online" />
               {errors.location && <p className="text-md3-label-md text-red mt-1">{errors.location.message}</p>}
@@ -627,12 +606,12 @@ export function OrgEventEdit() {
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-3">
-                <div>
+                <div {...fieldWrapperProps('event_date', !!errors.event_date)}>
                   <label className={labelClass}>Start Date & Time <span className="text-red normal-case">*</span></label>
                   <input {...register('event_date')} type="datetime-local" className={inputClass} />
                   {errors.event_date && <p className="text-md3-label-md text-red mt-1">{errors.event_date.message}</p>}
                 </div>
-                <div>
+                <div {...fieldWrapperProps('end_date', !!errors.end_date)}>
                   <label className={labelClass}>End Date & Time</label>
                   <input {...register('end_date')} type="datetime-local" className={inputClass} />
                   {errors.end_date && <p className="text-md3-label-md text-red mt-1">{errors.end_date.message}</p>}
@@ -723,7 +702,7 @@ export function OrgEventEdit() {
 
             <TicketPriceField control={control} register={register} errors={errors} isFree={isFree} />
 
-            <div>
+            <div {...fieldWrapperProps('capacity', !!errors.capacity)}>
               <label className={labelClass}>Capacity <span className="text-slate-300 normal-case font-normal">optional</span></label>
               <input {...register('capacity')} type="number" min={1} step={1} className={inputClass} placeholder="Unlimited" />
               {errors.capacity && <p className="text-md3-label-md text-red mt-1">{errors.capacity.message}</p>}
@@ -773,7 +752,7 @@ export function OrgEventEdit() {
             </div>
           ) : (
             <div className="space-y-4">
-              <div>
+              <div {...fieldWrapperProps('points_value', !!errors.points_value)}>
                 <label className={labelClass}>Attendance XP <span className="text-red normal-case">*</span></label>
                 <input
                   {...register('points_value')}
@@ -784,9 +763,7 @@ export function OrgEventEdit() {
                   step={1}
                 />
                 {errors.points_value && <p className="text-md3-label-md text-red mt-1">{errors.points_value.message}</p>}
-                <p className="text-md3-label-md text-slate-400 mt-1">
-                  Auto-set based on category — Tech Talk/Social/Networking = 5 pts, Code Camp = 50 pts, Workshop/Brown Bag/Hackathon = 150 pts.
-                </p>
+                <AttendanceXpGuide category={category} xpCap={XP_CAP} />
               </div>
 
               {/* Volunteer XP — temporarily disabled. Existing value still submitted
@@ -803,7 +780,7 @@ export function OrgEventEdit() {
                 />
                 {errors.volunteer_points && <p className="text-md3-label-md text-red mt-1">{errors.volunteer_points.message}</p>}
                 <p className="text-md3-label-md text-slate-400 mt-1">
-                  XP awarded on top of attendance XP for members who volunteer at this event. Default: 500 pts.
+                  XP awarded on top of attendance XP for members who volunteer at this event. Default: {DEFAULT_VOLUNTEER_POINTS} pts.
                 </p>
               </div>
               */}
@@ -822,6 +799,13 @@ export function OrgEventEdit() {
             setCustomFields={setCustomFields}
           />
         </motion.div>
+
+        {/* Validation summary — live count, disappears once every field is fixed */}
+        {errorCount > 0 && (
+          <motion.p variants={fadeUp} role="alert" className="text-md3-label-md text-red bg-red/5 border border-red/20 rounded-xl px-3 py-2">
+            {errorSummary(errorCount)}
+          </motion.p>
+        )}
 
         {/* Submit error */}
         {submitError && (

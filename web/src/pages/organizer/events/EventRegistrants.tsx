@@ -57,6 +57,22 @@ type RegistrantWithResponses = Registration & {
 
 // ── Registrant Detail View ────────────────────────────────────────────────────
 
+type RegistrantAction = 'approve' | 'reject' | 'revert' | 'checkin'
+
+/** Wording for the "are you sure?" popup shown before each registrant action. */
+function registrantConfirmCopy(action: RegistrantAction, name: string) {
+  switch (action) {
+    case 'approve':
+      return { title: `Approve ${name}?`, message: 'They will get their QR ticket for this event.', confirmLabel: 'Approve', tone: 'primary' as const }
+    case 'reject':
+      return { title: `Reject ${name}?`, message: 'They will not be able to attend. You can undo this later.', confirmLabel: 'Reject', tone: 'danger' as const }
+    case 'revert':
+      return { title: `Undo rejection for ${name}?`, message: 'Their registration goes back to pending so you can review it again.', confirmLabel: 'Undo rejection', tone: 'primary' as const }
+    case 'checkin':
+      return { title: `Check in ${name}?`, message: 'This marks them as attended and awards their attendance points. It cannot be undone.', confirmLabel: 'Check In', tone: 'primary' as const }
+  }
+}
+
 interface RegistrantDetailViewProps {
   registration: RegistrantWithResponses
   formSchema: CustomFormField[]
@@ -112,22 +128,33 @@ function RegistrantDetailView({
     return v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0)
   }).length
 
-  const handleApproveClick = async () => {
-    const ok = await onApprove(localReg.id)
-    if (ok) setLocalReg(prev => ({ ...prev, status: 'approved' as const }))
+  // Each action button only opens a confirmation popup; the write happens on
+  // Confirm. A stray tap must never approve, reject or check someone in.
+  const [pendingAction, setPendingAction] = useState<RegistrantAction | null>(null)
+  const [actionRunning, setActionRunning] = useState(false)
+
+  const runPendingAction = async () => {
+    if (!pendingAction || actionRunning) return
+    setActionRunning(true)
+    const id = localReg.id
+    switch (pendingAction) {
+      case 'approve':
+        if (await onApprove(id)) setLocalReg(prev => ({ ...prev, status: 'approved' as const }))
+        break
+      case 'reject':
+        if (await onReject(id)) setLocalReg(prev => ({ ...prev, status: 'rejected' as const }))
+        break
+      case 'revert':
+        if (await onRevert(id)) setLocalReg(prev => ({ ...prev, status: 'pending' as const }))
+        break
+      case 'checkin':
+        if (await onCheckIn(id)) setLocalReg(prev => ({ ...prev, checked_in: true }))
+        break
+    }
+    setActionRunning(false)
+    setPendingAction(null)
   }
-  const handleRejectClick = async () => {
-    const ok = await onReject(localReg.id)
-    if (ok) setLocalReg(prev => ({ ...prev, status: 'rejected' as const }))
-  }
-  const handleRevertClick = async () => {
-    const ok = await onRevert(localReg.id)
-    if (ok) setLocalReg(prev => ({ ...prev, status: 'pending' as const }))
-  }
-  const handleCheckInClick = async () => {
-    const ok = await onCheckIn(localReg.id)
-    if (ok) setLocalReg(prev => ({ ...prev, checked_in: true }))
-  }
+  const confirmCopy = pendingAction ? registrantConfirmCopy(pendingAction, localReg.member_name) : null
 
   return (
     <motion.div
@@ -238,7 +265,7 @@ function RegistrantDetailView({
         {localReg.status === 'pending' && (
           <div className="flex gap-2">
             <motion.button
-              onClick={handleRejectClick}
+              onClick={() => setPendingAction('reject')}
               className="flex-1 py-3 text-[14px] font-semibold rounded-xl border border-slate-200 text-slate-500 hover:bg-red/5 hover:border-red hover:text-red transition-colors flex items-center justify-center gap-1.5"
               whileTap={{ scale: 0.95 }}
               transition={{ type: 'spring', stiffness: 400, damping: 25 }}
@@ -247,7 +274,7 @@ function RegistrantDetailView({
               Reject
             </motion.button>
             <motion.button
-              onClick={handleApproveClick}
+              onClick={() => setPendingAction('approve')}
               className="flex-1 py-3 text-[14px] font-semibold rounded-xl bg-blue text-white hover:bg-blue-dark transition-colors flex items-center justify-center gap-1.5"
               whileTap={{ scale: 0.95 }}
               transition={{ type: 'spring', stiffness: 400, damping: 25 }}
@@ -259,7 +286,7 @@ function RegistrantDetailView({
         )}
         {localReg.status === 'approved' && !localReg.checked_in && (
           <motion.button
-            onClick={handleCheckInClick}
+            onClick={() => setPendingAction('checkin')}
             className="w-full py-3 text-[14px] font-semibold rounded-xl bg-green/10 text-green border border-green/20 hover:bg-green/20 transition-colors flex items-center justify-center gap-1.5"
             whileTap={{ scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 400, damping: 25 }}
@@ -281,7 +308,7 @@ function RegistrantDetailView({
               Registration rejected
             </p>
             <motion.button
-              onClick={handleRevertClick}
+              onClick={() => setPendingAction('revert')}
               className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200 px-3 py-2 rounded-lg transition-colors shrink-0"
               whileTap={{ scale: 0.95 }}
               transition={{ type: 'spring', stiffness: 400, damping: 25 }}
@@ -301,6 +328,18 @@ function RegistrantDetailView({
           </a>
         )}
       </div>
+
+      {confirmCopy && (
+        <ConfirmDialog
+          title={confirmCopy.title}
+          message={confirmCopy.message}
+          confirmLabel={confirmCopy.confirmLabel}
+          tone={confirmCopy.tone}
+          loading={actionRunning}
+          onConfirm={() => void runPendingAction()}
+          onCancel={() => { if (!actionRunning) setPendingAction(null) }}
+        />
+      )}
     </motion.div>
   )
 }
@@ -438,11 +477,25 @@ export function OrgEventRegistrants() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mainTab, id])
 
+  // Volunteer Approve opens a confirmation first (it awards points).
+  const [volunteerToApprove, setVolunteerToApprove] = useState<VolunteerApplication | null>(null)
+  const [volunteerApproving, setVolunteerApproving] = useState(false)
+
   const handleApproveVolunteer = async (appId: string) => {
     if (!organizerUser?.id) return
     await apiFetch(`/api/volunteers/${appId}/approve`, { method: 'POST' }).catch(() => null)
     await fetchVolunteers()
   }
+
+  const confirmApproveVolunteer = async () => {
+    if (!volunteerToApprove || volunteerApproving) return
+    setVolunteerApproving(true)
+    await handleApproveVolunteer(volunteerToApprove.id)
+    setVolunteerApproving(false)
+    setVolunteerToApprove(null)
+  }
+  const volunteerPointsTotal =
+    event ? (event.points_value ?? 0) + (event.volunteer_points ?? 0) : null
 
   const handleApprove = async (regId: string): Promise<boolean> => {
     try {
@@ -1375,7 +1428,7 @@ export function OrgEventRegistrants() {
                       {app.status === 'pending' && (
                         <motion.button
                           whileTap={{ scale: 0.95 }}
-                          onClick={() => handleApproveVolunteer(app.id)}
+                          onClick={() => setVolunteerToApprove(app)}
                           className="mt-3 w-full py-2 bg-green text-white text-md3-label-md font-bold rounded-xl hover:bg-green/90 transition-colors flex items-center justify-center gap-1.5"
                         >
                           <CheckCircleOutline className="w-3.5 h-3.5" />
@@ -1423,6 +1476,22 @@ export function OrgEventRegistrants() {
           loading={bulkRunning}
           onConfirm={() => void runBulk(bulkAction)}
           onCancel={() => { if (!bulkRunning) setBulkAction(null) }}
+        />
+      )}
+
+      {volunteerToApprove && (
+        <ConfirmDialog
+          title={`Approve ${volunteerToApprove.profiles?.full_name ?? 'this member'} as a volunteer?`}
+          message={
+            volunteerPointsTotal !== null
+              ? `They will receive ${volunteerPointsTotal.toLocaleString()} pts (attendance + volunteer bonus).`
+              : 'They will receive the attendance and volunteer bonus points for this event.'
+          }
+          confirmLabel="Approve"
+          tone="primary"
+          loading={volunteerApproving}
+          onConfirm={() => void confirmApproveVolunteer()}
+          onCancel={() => { if (!volunteerApproving) setVolunteerToApprove(null) }}
         />
       )}
 

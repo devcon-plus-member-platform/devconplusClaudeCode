@@ -9,14 +9,20 @@ export type UserRole = 'member' | 'chapter_officer' | 'hq_admin' | 'super_admin'
 export type EventStatus = 'upcoming' | 'ongoing' | 'past'
 
 export type EventCategory =
-  | 'tech_talk'
-  | 'hackathon'
+  | 'meetup'
   | 'workshop'
-  | 'brown_bag'
+  | 'code_camp'
+  | 'hackathon'
   | 'summit'
+  | 'volunteer_training'
+  | 'hq_training'
+  | 'meeting'
+  | 'other'
+  // Legacy — still stored on older events, no longer offered for new ones.
+  | 'tech_talk'
+  | 'brown_bag'
   | 'social'
   | 'networking'
-  | 'code_camp'
 
 export type DevconCategory = 'devcon' | 'she' | 'kids' | 'campus'
 
