@@ -3,14 +3,19 @@ import { EVENT_XP, DEFAULT_EVENT_XP, ROLE_DISPLAY_NAMES, WORK_TYPE_LABELS } from
 
 describe('EVENT_XP', () => {
   it('defines XP for all event categories', () => {
-    expect(EVENT_XP.tech_talk).toBe(5)
-    expect(EVENT_XP.workshop).toBe(150)
+    expect(EVENT_XP.meetup).toBe(50)
+    expect(EVENT_XP.workshop).toBe(50)
+    expect(EVENT_XP.code_camp).toBe(100)
     expect(EVENT_XP.hackathon).toBe(150)
-    expect(EVENT_XP.summit).toBe(500)
+    expect(EVENT_XP.summit).toBe(200)
+    expect(EVENT_XP.volunteer_training).toBe(50)
+    expect(EVENT_XP.hq_training).toBe(100)
+    expect(EVENT_XP.meeting).toBe(50)
+    expect(EVENT_XP.other).toBe(100)
   })
 
-  it('default XP is 5', () => {
-    expect(DEFAULT_EVENT_XP).toBe(5)
+  it('default XP is 50', () => {
+    expect(DEFAULT_EVENT_XP).toBe(50)
   })
 })
 

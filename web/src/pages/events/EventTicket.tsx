@@ -575,7 +575,7 @@ export default function EventTicket() {
             animate={{ opacity: 1 }}
             transition={{ delay: 0.68, duration: 0.3 }}
             whileTap={{ scale: 0.95 }}
-            onClick={() => navigate('/rewards', { state: { tab: 'missions' } })}
+            onClick={() => navigate('/missions')}
             className="w-full max-w-sm flex items-center justify-center gap-2
                        bg-white/[0.18] border border-white/30 text-white
                        rounded-2xl py-3 text-md3-body-md font-semibold backdrop-blur-sm mt-3"

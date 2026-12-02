@@ -7,6 +7,7 @@ import { useAuthStore } from '../../../stores/useAuthStore'
 import { apiFetch } from '../../../lib/api'
 import { formatDate } from '../../../lib/dates'
 import { staggerContainer, cardItem } from '../../../lib/animation'
+import ConfirmDialog from '../../../components/ConfirmDialog'
 
 interface ChapterCode {
   code: string
@@ -58,6 +59,8 @@ export function OrgCoOrganizers() {
   const [copied, setCopied] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
+  // Approve / Reject on a pending request open a confirmation first.
+  const [confirmRequest, setConfirmRequest] = useState<{ req: PendingRequest; action: 'approve' | 'reject' } | null>(null)
 
   useEffect(() => {
     if (!user?.chapter_id) return
@@ -268,14 +271,14 @@ export function OrgCoOrganizers() {
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <button
-                            onClick={() => void handleApprove(req.id)}
+                            onClick={() => setConfirmRequest({ req, action: 'approve' })}
                             disabled={isProcessing}
                             className="text-md3-label-md font-bold bg-primary text-white px-3 py-1.5 rounded-xl disabled:opacity-50 transition-opacity"
                           >
                             {isProcessing ? '…' : 'Approve'}
                           </button>
                           <button
-                            onClick={() => void handleReject(req.id)}
+                            onClick={() => setConfirmRequest({ req, action: 'reject' })}
                             disabled={isProcessing}
                             className="text-md3-label-md font-bold text-red-500 disabled:opacity-50"
                           >
@@ -397,6 +400,30 @@ export function OrgCoOrganizers() {
         </div>
 
       </div>
+
+      {confirmRequest && (() => {
+        const { req, action } = confirmRequest
+        const name = req.profiles?.full_name ?? 'This member'
+        const running = actionLoading === req.id
+        return (
+          <ConfirmDialog
+            title={action === 'approve' ? `Approve ${name}?` : `Reject ${name}'s request?`}
+            message={
+              action === 'approve'
+                ? `${name} will become a chapter officer with organizer access for your chapter.`
+                : `${name}'s request for organizer access will be denied.`
+            }
+            confirmLabel={action === 'approve' ? 'Approve' : 'Reject'}
+            tone={action === 'approve' ? 'primary' : 'danger'}
+            loading={running}
+            onConfirm={() => {
+              void (action === 'approve' ? handleApprove(req.id) : handleReject(req.id))
+                .finally(() => setConfirmRequest(null))
+            }}
+            onCancel={() => { if (!running) setConfirmRequest(null) }}
+          />
+        )
+      })()}
     </div>
   )
 }

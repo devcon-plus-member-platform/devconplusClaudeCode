@@ -37,6 +37,7 @@ declare module 'solar-icon-set' {
   export const CameraOutline: SolarIcon
   export const CameraRotateOutline: SolarIcon
   export const CaseOutline: SolarIcon
+  export const ChatRoundDotsOutline: SolarIcon
   export const CheckCircleOutline: SolarIcon
   export const ClipboardListOutline: SolarIcon
   export const ClockCircleOutline: SolarIcon

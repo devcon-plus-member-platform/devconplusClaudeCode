@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { Outlet, NavLink, useNavigate } from 'react-router-dom'
-import { HomeOutline, CalendarOutline, ScannerOutline, GiftOutline, UserOutline } from 'solar-icon-set'
+import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
+import { HomeOutline, CalendarOutline, ScannerOutline, GiftOutline, UserOutline, BoltOutline } from 'solar-icon-set'
 import { motion } from 'framer-motion'
 import type { SolarIcon } from '../lib/icons'
 import { useAuthStore } from '../stores/useAuthStore'
@@ -8,6 +8,7 @@ import { useEventsStore } from '../stores/useEventsStore'
 import { useRewardsStore } from '../stores/useRewardsStore'
 import { usePointsStore } from '../stores/usePointsStore'
 import { useOrgVolunteerStore } from '../stores/useOrgVolunteerStore'
+import { useMissionsStore } from '../stores/useMissionsStore'
 import { supabase } from '../lib/supabase'
 import DesktopGuard from './DesktopGuard'
 import ScrollToTop from './ScrollToTop'
@@ -23,8 +24,11 @@ const RIGHT_TABS: { path: string; label: string; Icon: SolarIcon; end: boolean }
   { path: '/organizer/profile', label: 'Profile', Icon: UserOutline,         end: false },
 ]
 
+// Desktop sidebar only. The mobile pill nav keeps its five slots, so Missions is
+// reached there from the Rewards page.
 const ALL_TABS = [
   ...LEFT_TABS,
+  { path: '/organizer/missions', label: 'Missions', Icon: BoltOutline, end: false },
   { path: '/organizer/scan', label: 'Scan', Icon: ScannerOutline, end: false },
   ...RIGHT_TABS,
 ]
@@ -34,7 +38,12 @@ const ORGANIZER_ROLES = ['chapter_officer', 'hq_admin', 'super_admin'] as const
 export default function OrganizerLayout() {
   const { user } = useAuthStore()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const scrollRef = useRef<HTMLDivElement>(null)
+  // Missions has no bottom-nav slot on phones; it's opened from Rewards, so the
+  // Rewards tab stays lit there. (The desktop sidebar has its own Missions item.)
+  const mobileTabLit = (path: string, isActive: boolean) =>
+    isActive || (path === '/organizer/rewards' && pathname.startsWith('/organizer/missions'))
   // Organizer screens read the managed (chapter-scoped, full-row) list, so that's what recover() refreshes.
   const fetchEvents = useEventsStore((s) => s.fetchManagedEvents)
   // Rewards management moved to /admin/rewards — organizers get the member-style
@@ -42,6 +51,8 @@ export default function OrganizerLayout() {
   const fetchRewards = useRewardsStore((s) => s.fetchRewards)
   const loadTotalPoints = usePointsStore((s) => s.loadTotalPoints)
   const loadOrgVolunteerApps = useOrgVolunteerStore((s) => s.loadApplications)
+  // Organizers can open /organizer/missions, so keep missions fresh like MemberLayout does.
+  const fetchMissions = useMissionsStore((s) => s.fetchAll)
 
   useEffect(() => {
     if (!user) {
@@ -75,6 +86,7 @@ export default function OrganizerLayout() {
       void fetchEvents()
       void fetchRewards()
       void loadTotalPoints()
+      void fetchMissions()
       if (user?.chapter_id) void loadOrgVolunteerApps(user.chapter_id)
     }
     recoverRef.current = recover
@@ -133,12 +145,12 @@ export default function OrganizerLayout() {
                 end={end}
                 className={({ isActive }) =>
                   `flex flex-col items-center gap-0.5 px-3 py-1.5 transition-colors ${
-                    isActive ? 'text-blue' : 'text-slate-400'
+                    mobileTabLit(path, isActive) ? 'text-blue' : 'text-slate-400'
                   }`
                 }
               >
                 {({ isActive }) => (
-                  <div className={`flex flex-col items-center gap-0.5 ${isActive ? 'text-blue' : 'text-slate-400'}`}>
+                  <div className={`flex flex-col items-center gap-0.5 ${mobileTabLit(path, isActive) ? 'text-blue' : 'text-slate-400'}`}>
                     <Icon className="w-5 h-5" />
                     <span className="text-[10px] font-medium">{label}</span>
                   </div>
