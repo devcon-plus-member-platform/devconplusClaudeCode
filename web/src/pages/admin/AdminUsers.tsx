@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { TrashBinTrashOutline, CloseCircleLineDuotone, LetterOutline, CaseOutline, CalendarOutline, StarOutline, MagniferOutline, AltArrowUpOutline, AltArrowDownOutline } from 'solar-icon-set'
 import { AnimatePresence, motion } from 'framer-motion'
-import { supabase, getBridgeToken } from '../../lib/supabase'
+import { toast } from 'sonner'
 import { apiFetch } from '../../lib/api'
+import { adminDeleteNotice, canAdminDeleteUser, deletionConfirmTarget } from '../../lib/accountDeletion'
 import { ROLE_DISPLAY_NAMES } from '../../lib/constants'
 import { useAuthStore } from '../../stores/useAuthStore'
 import Pagination from '../../components/Pagination'
 import ConfirmDialog from '../../components/ConfirmDialog'
 
-import type { Profile, UserRole, PointTransaction } from '@devcon-plus/supabase'
+import type { DeleteAccountResult, Profile, UserRole, PointTransaction } from '@devcon-plus/supabase'
 
 const ROLES: UserRole[] = ['member', 'chapter_officer', 'hq_admin', 'super_admin']
 
@@ -62,8 +63,9 @@ export default function AdminUsers() {
   const [isLoading, setIsLoading] = useState(true)
   const [isFetching, setIsFetching] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<Profile | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [selectedUser, setSelectedUser] = useState<Profile | null>(null)
   const [userTxns, setUserTxns] = useState<PointTransaction[]>([])
   const [txnsLoading, setTxnsLoading] = useState(false)
@@ -190,36 +192,30 @@ export default function AdminUsers() {
     }
   }
 
-  const handleDelete = async (userId: string) => {
-    setDeletingId(userId)
-    setError(null)
-
-    const invokeWithToken = (token: string) =>
-      supabase.functions.invoke('delete-user', {
-        body: { user_id: userId },
-        headers: { Authorization: `Bearer ${token}` },
-      })
-
-    const accessToken = getBridgeToken()
-    if (!accessToken) {
-      setError('Session expired. Please sign in again.')
-      setDeletingId(null)
-      setConfirmDeleteId(null)
-      return
+  // Deletes the user's records, profile, avatar and Firebase sign-in through the
+  // gateway (DELETE /api/admin/users/:id), which enforces the same rules as
+  // canAdminDeleteUser.
+  const handleDelete = async (user: Profile) => {
+    setIsDeleting(true)
+    setDeleteError(null)
+    try {
+      const result = await apiFetch<DeleteAccountResult>(`/api/admin/users/${user.id}`, { method: 'DELETE' })
+      const notice = adminDeleteNotice(user.full_name, result)
+      if (notice.kind === 'warning') toast.warning(notice.message)
+      else toast.success(notice.message)
+      if (selectedUser?.id === user.id) setSelectedUser(null)
+      setPendingDelete(null)
+      await load()
+    } catch (err) {
+      // Keep the dialog open so a retry doesn't mean typing the username again.
+      setDeleteError(err instanceof Error ? err.message : 'Failed to delete user.')
+    } finally {
+      setIsDeleting(false)
     }
-
-    const res = await invokeWithToken(accessToken)
-
-    setDeletingId(null)
-    setConfirmDeleteId(null)
-    if (res.error || !(res.data as { success?: boolean })?.success) {
-      const msg = (res.data as { error?: string })?.error ?? 'Failed to delete user.'
-      setError(msg)
-      return
-    }
-    if (selectedUser?.id === userId) setSelectedUser(null)
-    await load()
   }
+
+  // The last step of the delete dialog: type their username (email if they have none).
+  const deleteConfirmTarget = pendingDelete ? deletionConfirmTarget(pendingDelete) : null
 
 
   return (
@@ -316,29 +312,14 @@ export default function AdminUsers() {
                   </td>
                   <td className="px-4 py-3 text-slate-700 font-semibold">{(u.spendable_points ?? 0).toLocaleString()}</td>
                   <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                    {!isSuperAdmin ? null : confirmDeleteId === u.id ? (
-                      <div className="flex items-center justify-end gap-2">
-                        <span className="text-md3-label-md text-slate-500">Sure?</span>
-                        <button
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="text-md3-label-md px-2 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          onClick={() => void handleDelete(u.id)}
-                          disabled={deletingId === u.id}
-                          className="text-md3-label-md px-2 py-1 rounded-lg bg-red text-white disabled:opacity-50 hover:bg-red/80 transition-colors"
-                        >
-                          {deletingId === u.id ? '…' : 'Delete'}
-                        </button>
-                      </div>
-                    ) : (
+                    {canAdminDeleteUser(currentUser, u) && (
                       <button
-                        onClick={() => setConfirmDeleteId(u.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:bg-red/10 hover:text-red transition-colors"
+                        onClick={() => setPendingDelete(u)}
+                        aria-label={`Delete ${u.full_name}`}
+                        title="Delete user"
+                        className="p-1.5 rounded-lg hover:bg-red/10 transition-colors"
                       >
-                        <TrashBinTrashOutline className="w-4 h-4" />
+                        <TrashBinTrashOutline color="#94A3B8" width={16} height={16} />
                       </button>
                     )}
                   </td>
@@ -498,12 +479,9 @@ export default function AdminUsers() {
                   </select>
                 </div>
 
-                {isSuperAdmin && (
+                {canAdminDeleteUser(currentUser, selectedUser) && (
                   <button
-                    onClick={() => {
-                      setConfirmDeleteId(selectedUser.id)
-                      setSelectedUser(null)
-                    }}
+                    onClick={() => setPendingDelete(selectedUser)}
                     className="w-full mt-2 px-4 py-2.5 rounded-xl text-md3-body-md font-semibold bg-red/10 text-red hover:bg-red hover:text-white transition-colors"
                   >
                     Delete User
@@ -523,6 +501,30 @@ export default function AdminUsers() {
           tone="primary"
           onConfirm={() => { void handleRoleChange(pendingRole.user.id, pendingRole.role); setPendingRole(null) }}
           onCancel={() => setPendingRole(null)}
+        />
+      )}
+
+      {pendingDelete && deleteConfirmTarget && (
+        <ConfirmDialog
+          key={pendingDelete.id}
+          title={`Delete ${pendingDelete.full_name}'s account?`}
+          message="This is permanent and can't be undone. Events, posts and announcements they created will stay, without their name. This will delete:"
+          details={[
+            'Their sign-in, so they can no longer log in',
+            'All their points and points history',
+            'Their event registrations and tickets',
+            'Their reward claims and profile',
+          ]}
+          confirmLabel="Delete Account"
+          loadingLabel="Deleting…"
+          tone="danger"
+          loading={isDeleting}
+          acknowledgement="I understand this can't be undone"
+          typeToConfirm={deleteConfirmTarget.value}
+          typeToConfirmLabel={`To confirm, type their ${deleteConfirmTarget.field}`}
+          error={deleteError}
+          onConfirm={() => void handleDelete(pendingDelete)}
+          onCancel={() => { setPendingDelete(null); setDeleteError(null) }}
         />
       )}
     </div>

@@ -65,6 +65,7 @@ function makeUsersService() {
     getProfile:    jest.fn().mockResolvedValue(mockProfile),
     updateProfile: jest.fn().mockResolvedValue(mockProfile),
     uploadAvatar:  jest.fn().mockResolvedValue('https://example.com/avatar.jpg'),
+    deleteOwnAccount: jest.fn().mockResolvedValue({ signInRemoved: true }),
   };
 }
 
@@ -155,6 +156,16 @@ describe('UsersController', () => {
       await expect(controller.uploadAvatar(mockUser, file)).rejects.toThrow(
         BadRequestException,
       );
+    });
+  });
+
+  // ── DELETE /api/users/me ─────────────────────────────────────────────
+
+  describe('deleteMe', () => {
+    it('deletes the caller’s own account and returns the result', async () => {
+      const result = await controller.deleteMe(mockUser);
+      expect(usersService.deleteOwnAccount).toHaveBeenCalledWith(mockUser);
+      expect(result).toEqual({ signInRemoved: true });
     });
   });
 });

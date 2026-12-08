@@ -8,8 +8,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
+import type { UserRecord } from 'firebase-admin/auth';
 import * as jwt from 'jsonwebtoken';
 import { EmailService } from '../email/email.service';
+import { isFirebaseUserNotFound } from '../firebase/firebase-errors';
 import { FirebaseService } from '../firebase/firebase.service';
 import { SupabaseJwtService } from '../supabase/supabase-jwt.service';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -516,47 +518,6 @@ export class AuthService {
     };
   }
 
-  // ── /auth/account/delete ─────────────────────────────────────────────────
-
-  /**
-   * Deletes the caller's account: Firebase Auth user + Supabase profile cascade.
-   *
-   * The caller must supply a fresh Firebase ID token to confirm intent.
-   * The Supabase RPC delete_own_account() handles the profile cascade
-   * (reward_redemptions → point_transactions → event_registrations → profiles).
-   * We do NOT delete from auth.users here — the Phase 4 migration removes
-   * that line from the RPC; during the JIT window the RPC still deletes it.
-   */
-  async deleteAccount(idToken: string): Promise<{ message: string }> {
-    const decoded = await this.verifyFirebaseToken(idToken);
-
-    const profile = await this.supabase.findProfileByAuthUid(decoded.uid);
-    if (!profile) {
-      throw new UnauthorizedException('Profile not found');
-    }
-
-    // Cascade-delete via the existing Supabase RPC (service role bypasses RLS).
-    const { error } = await this.supabase.raw.rpc('delete_own_account');
-    if (error) {
-      this.logger.error(
-        `delete_own_account RPC failed for profile ${profile.id}: ${error.message}`,
-      );
-      throw new InternalServerErrorException('Account deletion failed');
-    }
-
-    // Firebase Auth user deletion (non-fatal if it fails — profile is gone).
-    try {
-      await this.firebase.auth.deleteUser(decoded.uid);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.logger.error(
-        `Firebase deleteUser failed for uid=${decoded.uid}: ${msg}`,
-      );
-    }
-
-    return { message: 'Account deleted.' };
-  }
-
   // ── Private helpers ──────────────────────────────────────────────────────
 
   private async verifyFirebaseToken(idToken: string) {
@@ -624,8 +585,25 @@ export class AuthService {
     let username: string | null = null;
     let chapterId: string | null = null;
     let schoolOrCompany: string | null = null;
+    let fbUser: UserRecord | null;
     try {
-      const fbUser = await this.firebase.auth.getUser(authUid);
+      fbUser = await this.firebase.auth.getUser(authUid);
+    } catch (err) {
+      // A deleted account's ID token stays valid for up to an hour. Without this
+      // check, reloading the app in that window would create a brand-new profile.
+      if (isFirebaseUserNotFound(err)) {
+        this.logger.warn(`Refusing to create a profile for deleted Firebase uid=${authUid}`);
+        throw new UnauthorizedException('This account is no longer active.');
+      }
+      // Anything else is non-fatal — create the profile with available data.
+      fbUser = null;
+    }
+    // Account deletion disables the sign-in before removing it (UsersService.deleteAccount).
+    if (fbUser?.disabled) {
+      this.logger.warn(`Refusing to create a profile for disabled Firebase uid=${authUid}`);
+      throw new UnauthorizedException('This account is no longer active.');
+    }
+    if (fbUser) {
       const claims = fbUser.customClaims ?? {};
       if (typeof claims['pending_full_name'] === 'string')
         claimsName = claims['pending_full_name'] as string;
@@ -635,8 +613,6 @@ export class AuthService {
         chapterId = claims['pending_chapter_id'] as string;
       if (typeof claims['pending_school_or_company'] === 'string')
         schoolOrCompany = claims['pending_school_or_company'] as string;
-    } catch {
-      // Non-fatal — create the profile with available data.
     }
 
     const newProfile = await this.supabase.createProfileWithBonus({

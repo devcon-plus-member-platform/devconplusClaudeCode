@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -12,15 +11,12 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
-import { CurrentUser } from './current-user.decorator';
-import { DeleteAccountDto } from './dto/delete-account.dto';
 import { EmailResetDto } from './dto/email-reset.dto';
 import { EmailSigninDto } from './dto/email-signin.dto';
 import { EmailSignupDto } from './dto/email-signup.dto';
 import { FirebaseExchangeDto } from './dto/firebase-exchange.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { ResendVerificationDto } from './dto/resend-verification.dto';
-import { AuthGuard, AuthenticatedUser } from './auth.guard';
 import { RateLimit } from '../common/throttler/rate-limit.decorator';
 import { RateLimitGuard } from '../common/throttler/rate-limit.guard';
 import { BridgeSession } from './types';
@@ -163,22 +159,8 @@ export class AuthController {
     return this.auth.resendVerification(body.email, body.returnTo);
   }
 
-  /**
-   * DELETE /auth/account
-   * Body: { id_token }
-   *
-   * Deletes the caller's account: Firebase Auth user + Supabase profile
-   * cascade via the delete_own_account() RPC. Requires a fresh ID token
-   * to confirm the deletion is intentional and from the account owner.
-   * Protected by AuthGuard for role/existence verification.
-   */
-  @Delete('account')
-  @HttpCode(HttpStatus.OK)
-  @UseGuards(AuthGuard)
-  deleteAccount(
-    @Body() body: DeleteAccountDto,
-    @CurrentUser() _user: AuthenticatedUser,
-  ): Promise<{ message: string }> {
-    return this.auth.deleteAccount(body.id_token);
-  }
+  // Account deletion lives at DELETE /api/users/me (self) and
+  // DELETE /api/admin/users/:id (HQ). The former DELETE /auth/account was
+  // removed: its delete_own_account() RPC matched no rows under the service
+  // role, so it deleted the sign-in while leaving every record behind.
 }
