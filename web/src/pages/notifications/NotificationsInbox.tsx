@@ -81,9 +81,9 @@ export default function NotificationsInbox({ isOrganizer = false }: Notification
             <div className="w-20 h-20 rounded-full bg-slate-100 flex items-center justify-center mb-5">
               <BellOffOutline className="w-9 h-9" color="#CBD5E1" />
             </div>
-            <p className="text-md3-body-lg font-bold text-slate-700">No announcements yet</p>
+            <p className="text-md3-body-lg font-bold text-slate-700">No notifications yet</p>
             <p className="text-md3-body-md text-slate-400 mt-2 leading-relaxed">
-              Event updates from organizers will appear here.
+              Event announcements and updates about your registrations will appear here.
             </p>
           </div>
         ) : (
@@ -118,6 +118,16 @@ export default function NotificationsInbox({ isOrganizer = false }: Notification
                     </span>
                   </div>
                   <p className="text-md3-body-md text-slate-700 leading-relaxed font-proxima">{n.message}</p>
+                  {n.event_slug && (
+                    <motion.button
+                      onClick={() => { if (n.event_slug) navigate(`/events/${encodeURIComponent(n.event_slug)}`) }}
+                      whileTap={{ scale: 0.95 }}
+                      transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+                      className="mt-3 text-md3-label-lg font-semibold text-primary font-proxima"
+                    >
+                      View event
+                    </motion.button>
+                  )}
                 </motion.div>
               ))}
             </AnimatePresence>

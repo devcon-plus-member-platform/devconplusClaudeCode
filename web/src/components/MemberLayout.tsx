@@ -127,6 +127,9 @@ export default function MemberLayout() {
   const retryTimersRef = useRef<number[]>([])
 
   useEffect(() => {
+    // Notices are personal: clear the cache whenever the signed-in account changes
+    // (including sign-out), before anything is fetched for the new account.
+    useNotificationsStore.getState().setOwner(user?.id ?? null)
     if (!user) return
 
     const recover = () => {
@@ -154,9 +157,10 @@ export default function MemberLayout() {
         const approvedIds = regs.filter(r => r.status === 'approved').map(r => r.event_id)
         const eventTitles: Record<string, string> = Object.fromEntries(evs.map(e => [e.id, e.title]))
         for (const r of regs) if (r.event) eventTitles[r.event_id] = r.event.title
-        if (approvedIds.length > 0) {
-          void fetchRecent(approvedIds, eventTitles)
-        }
+        // Always poll: personal notices (e.g. a revoked approval) arrive even when the
+        // member has no approved events left. Announcements are skipped inside
+        // fetchRecent when approvedIds is empty.
+        void fetchRecent(approvedIds, eventTitles)
       }, 0)
     }
     recoverRef.current = recover
@@ -199,6 +203,8 @@ export default function MemberLayout() {
       retryTimersRef.current.forEach(clearTimeout)
       retryTimersRef.current = []
       unsubNotifsRef.current?.()
+      unsubNotifsRef.current = null
+      lastAnnounceKeyRef.current = ''
     }
   }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -216,13 +222,15 @@ export default function MemberLayout() {
 
     unsubNotifsRef.current?.()
     unsubNotifsRef.current = null
-    if (approvedIds.length === 0) return
 
     // Titles also come with each registration (/api/registrations/mine), so
     // announcements for events outside the upcoming list still show their name.
     const eventTitles: Record<string, string> = Object.fromEntries(events.map(e => [e.id, e.title]))
     for (const r of registrations) if (r.event) eventTitles[r.event_id] = r.event.title
+    // Refetch on every change of the approved set — including when it becomes empty
+    // (e.g. the member's only approval was just revoked), so stale announcements drop.
     void fetchRecent(approvedIds, eventTitles)
+    if (approvedIds.length === 0) return
     unsubNotifsRef.current = subscribeNotifications(approvedIds, eventTitles)
   }, [registrations, events, user]) // eslint-disable-line react-hooks/exhaustive-deps
 

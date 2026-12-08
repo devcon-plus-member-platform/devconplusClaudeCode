@@ -17,7 +17,8 @@ import { StatusBadge } from '../../../components/StatusBadge'
 import { fadeUp, staggerContainer, cardItem } from '../../../lib/animation'
 import SendAnnouncementSheet from '../../../components/SendAnnouncementSheet'
 import ConfirmDialog from '../../../components/ConfirmDialog'
-import type { EventCapacitySummary, BulkRegistrationResult } from '@devcon-plus/supabase'
+import type { EventCapacitySummary, BulkRegistrationResult, RevokeApprovalResult } from '@devcon-plus/supabase'
+import { canRevokeApproval, isRevokeApprovalRole, revokeToast } from '../../../lib/registrantActions'
 
 // ── Custom form field types ───────────────────────────────────────────────────
 
@@ -57,7 +58,7 @@ type RegistrantWithResponses = Registration & {
 
 // ── Registrant Detail View ────────────────────────────────────────────────────
 
-type RegistrantAction = 'approve' | 'reject' | 'revert' | 'checkin'
+type RegistrantAction = 'approve' | 'reject' | 'revert' | 'revoke' | 'checkin'
 
 /** Wording for the "are you sure?" popup shown before each registrant action. */
 function registrantConfirmCopy(action: RegistrantAction, name: string) {
@@ -68,6 +69,8 @@ function registrantConfirmCopy(action: RegistrantAction, name: string) {
       return { title: `Reject ${name}?`, message: 'They will not be able to attend. You can undo this later.', confirmLabel: 'Reject', tone: 'danger' as const }
     case 'revert':
       return { title: `Undo rejection for ${name}?`, message: 'Their registration goes back to pending so you can review it again.', confirmLabel: 'Undo rejection', tone: 'primary' as const }
+    case 'revoke':
+      return { title: `Revoke approval for ${name}?`, message: 'Use this to undo an approval given by mistake. Their registration goes back to pending, their QR ticket stops working and their seat opens up. They will be notified in the app and by email.', confirmLabel: 'Revoke approval', tone: 'danger' as const }
     case 'checkin':
       return { title: `Check in ${name}?`, message: 'This marks them as attended and awards their attendance points. It cannot be undone.', confirmLabel: 'Check In', tone: 'primary' as const }
   }
@@ -81,8 +84,11 @@ interface RegistrantDetailViewProps {
   onApprove: (id: string) => Promise<boolean>
   onReject: (id: string) => Promise<boolean>
   onRevert: (id: string) => Promise<boolean>
+  onRevoke: (id: string) => Promise<boolean>
   onCheckIn: (id: string) => Promise<boolean>
   buildMailto: (reg: RegistrantWithResponses) => string | null
+  /** Role of the signed-in organizer; decides whether Revoke approval is offered. */
+  viewerRole: string | null
 }
 
 function RegistrantDetailView({
@@ -93,8 +99,10 @@ function RegistrantDetailView({
   onApprove,
   onReject,
   onRevert,
+  onRevoke,
   onCheckIn,
   buildMailto,
+  viewerRole,
 }: RegistrantDetailViewProps) {
   const [localReg, setLocalReg] = useState(registration)
 
@@ -146,6 +154,9 @@ function RegistrantDetailView({
         break
       case 'revert':
         if (await onRevert(id)) setLocalReg(prev => ({ ...prev, status: 'pending' as const }))
+        break
+      case 'revoke':
+        if (await onRevoke(id)) setLocalReg(prev => ({ ...prev, status: 'pending' as const }))
         break
       case 'checkin':
         if (await onCheckIn(id)) setLocalReg(prev => ({ ...prev, checked_in: true }))
@@ -295,11 +306,30 @@ function RegistrantDetailView({
             Check In
           </motion.button>
         )}
+        {/* Revoke approval: HQ Admins / Super Admins only, and only before check-in. */}
+        {canRevokeApproval(viewerRole, localReg) && (
+          <motion.button
+            onClick={() => setPendingAction('revoke')}
+            className="w-full mt-2 py-2.5 text-[13px] font-semibold rounded-xl border border-slate-200 text-slate-500 hover:bg-red/5 hover:border-red hover:text-red transition-colors flex items-center justify-center gap-1.5"
+            whileTap={{ scale: 0.95 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+          >
+            <CloseCircleOutline color="#EF4444" size={14} />
+            Revoke approval
+          </motion.button>
+        )}
         {localReg.status === 'approved' && localReg.checked_in && (
-          <p className="text-[14px] text-green font-semibold text-center py-3 flex items-center justify-center gap-1.5">
-            <CheckCircleOutline color="#21C45D" size={16} />
-            Checked In
-          </p>
+          <>
+            <p className="text-[14px] text-green font-semibold text-center py-3 flex items-center justify-center gap-1.5">
+              <CheckCircleOutline color="#21C45D" size={16} />
+              Checked In
+            </p>
+            {isRevokeApprovalRole(viewerRole) && (
+              <p className="text-[12px] text-slate-400 text-center -mt-1 mb-1">
+                This approval can no longer be revoked because they already checked in and received their points.
+              </p>
+            )}
+          </>
         )}
         {localReg.status === 'rejected' && (
           <div className="flex items-center justify-between gap-3">
@@ -549,6 +579,27 @@ export function OrgEventRegistrants() {
     setRegistrants((prev) =>
       prev.map((r) => (r.id === regId ? { ...r, status: 'pending' as const } : r))
     )
+    void refreshCapacity()
+    return true
+  }
+
+  // Revoke Approval (HQ Admins / Super Admins). The server re-checks the role and
+  // refuses checked-in registrations; its message is shown as-is on failure.
+  const handleRevoke = async (regId: string): Promise<boolean> => {
+    let result: RevokeApprovalResult
+    try {
+      result = await apiFetch<RevokeApprovalResult>(`/api/registrations/${regId}/revoke`, { method: 'POST' })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not revoke the approval.')
+      return false
+    }
+    const name = registrants.find((r) => r.id === regId)?.member_name ?? 'The member'
+    setRegistrants((prev) =>
+      prev.map((r) => (r.id === regId ? { ...r, status: 'pending' as const } : r))
+    )
+    const notice = revokeToast(name, result)
+    if (notice.kind === 'warning') toast.warning(notice.message)
+    else toast.success(notice.message)
     void refreshCapacity()
     return true
   }
@@ -1506,8 +1557,10 @@ export function OrgEventRegistrants() {
             onApprove={handleApprove}
             onReject={handleReject}
             onRevert={handleRevert}
+            onRevoke={handleRevoke}
             onCheckIn={handleCheckIn}
             buildMailto={getMailtoUrl}
+            viewerRole={organizerUser?.role ?? null}
           />
         )}
       </AnimatePresence>
