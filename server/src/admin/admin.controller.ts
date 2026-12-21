@@ -1,9 +1,10 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard, AuthenticatedUser } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../common/authz/roles.decorator';
 import { RolesGuard } from '../common/authz/roles.guard';
 import { IdParamDto } from '../common/dto/id-param.dto';
+import { type DeleteAccountResult, UsersService } from '../users/users.service';
 import { AdminService } from './admin.service';
 import { ExportAttendanceQueryDto } from './dto/export-attendance-query.dto';
 import { InviteOfficerDto } from './dto/invite-officer.dto';
@@ -14,7 +15,10 @@ import { UpdateRoleDto } from './dto/update-role.dto';
 @UseGuards(AuthGuard, RolesGuard)
 @Roles('hq_admin')
 export class AdminController {
-  constructor(private readonly service: AdminService) {}
+  constructor(
+    private readonly service: AdminService,
+    private readonly users: UsersService,
+  ) {}
 
   /**
    * GET /api/admin/users — hq_admin+: a page of profiles, the total match count,
@@ -44,6 +48,20 @@ export class AdminController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.updateUserRole(id, dto.role, user.profile.role);
+  }
+
+  /**
+   * DELETE /api/admin/users/:id — hq_admin+: delete a user's records, profile,
+   * avatar and Firebase sign-in. Not your own account, and only a super_admin
+   * can delete a super_admin (enforced in UsersService.deleteUserAsAdmin).
+   */
+  @Delete('users/:id')
+  @HttpCode(HttpStatus.OK)
+  deleteUser(
+    @Param() { id }: IdParamDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<DeleteAccountResult> {
+    return this.users.deleteUserAsAdmin(id, user);
   }
 
   /** GET /api/admin/analytics — hq_admin+: all 5 analytics RPCs + member/event counts */

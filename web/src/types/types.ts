@@ -414,3 +414,12 @@ export interface MissionSubmission {
   admin_remarks: string | null
   submitted_at: string
 }
+
+/** Response from DELETE /api/users/me and DELETE /api/admin/users/:id. */
+export interface DeleteAccountResult {
+  /**
+   * true:  the Firebase sign-in was deleted, or there wasn't one.
+   * false: the data was deleted but the sign-in couldn't be; it stays disabled.
+   */
+  signInRemoved: boolean
+}
