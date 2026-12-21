@@ -32,6 +32,18 @@ export interface CustomFormField {
   required: boolean;
 }
 
+/** What a revoke needs to know: the row's current state plus who/what to notify. */
+export interface RevokeContext {
+  user_id: string;
+  event_id: string;
+  status: Registration['status'];
+  checked_in: boolean;
+  member_name: string | null;
+  member_email: string | null;
+  event_title: string | null;
+  event_slug: string | null;
+}
+
 @Injectable()
 export class RegistrationsRepository extends BaseRepository {
   constructor(supabase: SupabaseService) {
@@ -260,12 +272,72 @@ export class RegistrationsRepository extends BaseRepository {
     if (error) throw new BadRequestException(error.message);
   }
 
-  async revertRegistration(regId: string): Promise<void> {
-    const { error } = await this.db
+  /**
+   * "Undo rejection": moves a REJECTED row back to pending.
+   *
+   * The `status = 'rejected'` filter is the guard. Without it this endpoint could
+   * also un-approve (even checked-in) registrations, side-stepping the HQ-only,
+   * not-after-check-in rules of `revokeApproval`. Returns false when no rejected
+   * row matched.
+   */
+  async revertRegistration(regId: string): Promise<boolean> {
+    const { data, error } = await this.db
       .from('event_registrations')
       .update({ status: 'pending', approved_at: null, qr_code_token: null })
-      .eq('id', regId);
+      .eq('id', regId)
+      .eq('status', 'rejected')
+      .select('id');
     if (error) throw new BadRequestException(error.message);
+    return (data ?? []).length > 0;
+  }
+
+  /** Current state of one registration plus the member/event details a revoke reports on. */
+  async findRevokeContext(regId: string): Promise<RevokeContext | null> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (this.db as any)
+      .from('event_registrations')
+      .select('user_id, event_id, status, checked_in, profiles(full_name, email), events(title, slug)')
+      .eq('id', regId)
+      .maybeSingle();
+    if (error) throw new BadRequestException((error as { message: string }).message);
+    if (!data) return null;
+
+    const row = data as Record<string, unknown>;
+    const one = (v: unknown) => (Array.isArray(v) ? v[0] : v) as Record<string, unknown> | null;
+    const profile = one(row.profiles);
+    const event = one(row.events);
+    return {
+      user_id:      row.user_id as string,
+      event_id:     row.event_id as string,
+      status:       (row.status ?? 'pending') as Registration['status'],
+      checked_in:   Boolean(row.checked_in),
+      member_name:  (profile?.full_name ?? null) as string | null,
+      member_email: (profile?.email ?? null) as string | null,
+      event_title:  (event?.title ?? null) as string | null,
+      event_slug:   (event?.slug ?? null) as string | null,
+    };
+  }
+
+  /**
+   * Revoke Approval: approved → pending, clearing the approval time and the
+   * ticket token, in ONE conditional UPDATE.
+   *
+   * `status = 'approved' AND checked_in = false` is checked by the same write
+   * that changes the row, so a door check-in landing at the same moment can't
+   * be undone: whichever write lands first wins, and the other matches nothing.
+   * Points are only ever awarded at check-in, so a row that passes this guard
+   * has no points to reverse. Returns false when nothing matched.
+   */
+  async revokeApproval(regId: string): Promise<boolean> {
+    const { data, error } = await this.db
+      .from('event_registrations')
+      .update({ status: 'pending', approved_at: null, qr_code_token: null })
+      .eq('id', regId)
+      .eq('status', 'approved')
+      .eq('checked_in', false)
+      .select('id');
+    if (error) throw new BadRequestException(error.message);
+    return (data ?? []).length > 0;
   }
 
   async manualCheckin(

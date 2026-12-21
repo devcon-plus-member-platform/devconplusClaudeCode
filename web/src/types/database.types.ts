@@ -46,21 +46,21 @@ export type Database = {
           event_id: string
           id: string
           message: string
-          organizer_id: string
+          organizer_id: string | null
         }
         Insert: {
           created_at?: string | null
           event_id: string
           id?: string
           message: string
-          organizer_id: string
+          organizer_id?: string | null
         }
         Update: {
           created_at?: string | null
           event_id?: string
           id?: string
           message?: string
-          organizer_id?: string
+          organizer_id?: string | null
         }
         Relationships: [
           {
@@ -1210,6 +1210,7 @@ export type Database = {
         }
       }
       delete_own_account: { Args: never; Returns: undefined }
+      delete_user_account: { Args: { p_user_id: string }; Returns: boolean }
       get_active_chapters_count: { Args: never; Returns: number }
       get_attendance_trend: {
         Args: never

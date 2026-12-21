@@ -1,8 +1,11 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeftOutline } from 'solar-icon-set'
+import { ArrowLeftOutline, DangerTriangleOutline } from 'solar-icon-set'
+import { toast } from 'sonner'
 import ComingSoonModal from '../../components/ComingSoonModal'
 import ComingSoonBadge from '../../components/ComingSoonBadge'
+import ConfirmDialog from '../../components/ConfirmDialog'
+import { ACCOUNT_DELETED_MESSAGE, canDeleteOwnAccount, deletionConfirmTarget } from '../../lib/accountDeletion'
 import { useAuthStore } from '../../stores/useAuthStore'
 
 const COMING_SOON_OPTIONS = ['Profile Visibility', 'Data Export']
@@ -13,18 +16,30 @@ const PATTERN_BG = `url("data:image/svg+xml,${encodeURIComponent(TILE_SVG)}")`
 
 export default function Privacy() {
   const navigate = useNavigate()
-  const { deleteAccount } = useAuthStore()
+  const deleteAccount = useAuthStore((s) => s.deleteAccount)
+  const role = useAuthStore((s) => s.user?.role)
+  const username = useAuthStore((s) => s.user?.username ?? null)
+  const email = useAuthStore((s) => s.user?.email)
   const [modal, setModal] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+
+  // The last step of the delete dialog: type your username (email if you have none).
+  const confirmTarget = email ? deletionConfirmTarget({ username, email }) : null
+
+  const closeDeleteDialog = () => {
+    setConfirmDelete(false)
+    setDeleteError(null)
+  }
 
   const handleDeleteAccount = async () => {
     setIsDeleting(true)
     setDeleteError(null)
     try {
       await deleteAccount()
-      navigate('/sign-in')
+      toast.success(ACCOUNT_DELETED_MESSAGE)
+      navigate('/sign-in', { replace: true })
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : 'Failed to delete account.')
       setIsDeleting(false)
@@ -73,41 +88,52 @@ export default function Privacy() {
         ))}
 
         {/* Delete Account */}
-        {!confirmDelete ? (
+        {!canDeleteOwnAccount(role) ? (
+          <div className="bg-white rounded-2xl shadow-card px-4 py-4 space-y-1">
+            <p className="font-medium text-slate-900 text-md3-body-md">Delete Account</p>
+            <p className="text-md3-label-md text-slate-500">
+              Super admin accounts can't be deleted here. Ask another super admin to delete it from Admin → Users.
+            </p>
+          </div>
+        ) : (
           <button
             onClick={() => setConfirmDelete(true)}
-            className="w-full bg-white rounded-2xl shadow-card px-4 py-4 flex items-center text-left"
+            className="w-full bg-white rounded-2xl shadow-card border border-red/20 px-4 py-4 flex items-center gap-3 text-left"
           >
-            <span className="flex-1 font-medium text-red text-md3-body-md">Delete Account</span>
+            <span className="w-10 h-10 rounded-xl bg-red/10 flex items-center justify-center shrink-0">
+              <DangerTriangleOutline color="#EF4444" width={20} height={20} />
+            </span>
+            <span className="flex-1 min-w-0">
+              <span className="block font-semibold text-red text-md3-body-md">Delete Account</span>
+              <span className="block text-md3-label-md text-slate-500">Permanently delete your account and data</span>
+            </span>
             <span className="text-slate-300">›</span>
           </button>
-        ) : (
-          <div className="bg-white rounded-2xl border border-red/20 p-4 space-y-3">
-            <p className="text-md3-body-md font-bold text-slate-900">Delete your account?</p>
-            <p className="text-md3-label-md text-slate-500">
-              This permanently removes all your data — points, registrations, and profile. This cannot be undone.
-            </p>
-            {deleteError && (
-              <p className="text-md3-label-md text-red bg-red/5 border border-red/20 rounded-lg px-3 py-2">{deleteError}</p>
-            )}
-            <div className="flex gap-2">
-              <button
-                onClick={() => { setConfirmDelete(false); setDeleteError(null) }}
-                className="flex-1 py-3 bg-slate-100 text-slate-700 text-md3-body-md font-bold rounded-xl transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleDeleteAccount}
-                disabled={isDeleting}
-                className="flex-1 py-3 bg-red text-white text-md3-body-md font-bold rounded-xl transition-colors disabled:opacity-60"
-              >
-                {isDeleting ? 'Deleting…' : 'Yes, Delete'}
-              </button>
-            </div>
-          </div>
         )}
       </div>
+
+      {confirmDelete && confirmTarget && (
+        <ConfirmDialog
+          title="Delete your account?"
+          message="This is permanent and can't be undone. This will delete:"
+          details={[
+            "Your sign-in, so you won't be able to log in again",
+            'All your points and points history',
+            'Your event registrations and tickets',
+            'Your reward claims and profile',
+          ]}
+          confirmLabel="Yes, Delete"
+          loadingLabel="Deleting…"
+          tone="danger"
+          loading={isDeleting}
+          acknowledgement="I understand this can't be undone"
+          typeToConfirm={confirmTarget.value}
+          typeToConfirmLabel={`To confirm, type your ${confirmTarget.field}`}
+          error={deleteError}
+          onConfirm={() => void handleDeleteAccount()}
+          onCancel={closeDeleteDialog}
+        />
+      )}
 
       {modal && <ComingSoonModal feature={modal} onClose={() => setModal(null)} />}
     </div>

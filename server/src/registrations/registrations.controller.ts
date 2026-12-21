@@ -109,13 +109,26 @@ export class RegistrationsController {
     return this.service.rejectRegistration(user, id);
   }
 
-  /** POST /api/registrations/:id/revert — revert registration to pending */
+  /** POST /api/registrations/:id/revert — "Undo rejection": rejected → pending */
   @Post(':id/revert')
   @HttpCode(HttpStatus.OK)
   @UseGuards(RolesGuard)
   @Roles('chapter_officer')
   revertRegistration(@CurrentUser() user: AuthenticatedUser, @Param() { id }: IdParamDto) {
     return this.service.revertRegistration(user, id);
+  }
+
+  /**
+   * POST /api/registrations/:id/revoke — Revoke Approval: approved → pending.
+   * HQ Admins and Super Admins only (whether Chapter Officers may also revoke is
+   * an open product decision). Refused after check-in. Notifies the member in-app and by email.
+   */
+  @Post(':id/revoke')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles('hq_admin')
+  revokeApproval(@CurrentUser() user: AuthenticatedUser, @Param() { id }: IdParamDto) {
+    return this.service.revokeApproval(user, id);
   }
 
   /** POST /api/registrations/:id/manual-checkin — manual_checkin RPC */

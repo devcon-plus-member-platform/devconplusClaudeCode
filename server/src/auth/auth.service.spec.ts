@@ -680,43 +680,52 @@ describe('AuthService', () => {
     });
   });
 
-  // ── deleteAccount ──────────────────────────────────────────────────────
+  // ── exchangeFirebaseToken — deleted accounts ───────────────────────────
+  // A deleted account's ID token stays valid for up to an hour. Sign-in must
+  // not turn it into a brand-new profile (UsersService.deleteAccount disables
+  // the Firebase user first, then deletes it).
 
-  describe('deleteAccount', () => {
-    it('calls RPC cascade and Firebase deleteUser', async () => {
-      await build({}, { findProfileByAuthUid: jest.fn().mockResolvedValue(mockProfile) });
-      const result = await service.deleteAccount('valid-token');
-
-      expect(supabase.raw.rpc).toHaveBeenCalledWith('delete_own_account');
-      expect(firebase.auth.deleteUser).toHaveBeenCalledWith(MOCK_FIREBASE_UID);
-      expect(result.message).toContain('deleted');
-    });
-
-    it('throws UnauthorizedException when profile not found', async () => {
+  describe('exchangeFirebaseToken — deleted accounts', () => {
+    it('refuses to create a profile when Firebase reports the user was deleted', async () => {
       await build();
-      await expect(service.deleteAccount('valid-token')).rejects.toThrow(
+      firebase.auth.getUser = jest.fn().mockRejectedValue(
+        Object.assign(new Error('There is no user record'), { code: 'auth/user-not-found' }),
+      );
+
+      await expect(service.exchangeFirebaseToken('valid-id-token')).rejects.toThrow(
         UnauthorizedException,
       );
+      expect(supabase.createProfileWithBonus).not.toHaveBeenCalled();
     });
 
-    it('throws InternalServerException when Supabase RPC fails', async () => {
-      await build({}, { findProfileByAuthUid: jest.fn().mockResolvedValue(mockProfile) });
-      // Patch raw.rpc after build — passing it as an sbOverride would fail TS because
-      // SupabaseService.raw is typed as full SupabaseClient, not just { rpc }.
-      supabase.raw.rpc = jest.fn().mockResolvedValue({ error: { message: 'cascade failed' } });
+    it('refuses to create a profile when the Firebase user is disabled', async () => {
+      await build();
+      firebase.auth.getUser = jest.fn().mockResolvedValue({ disabled: true, customClaims: {} });
 
-      await expect(service.deleteAccount('valid-token')).rejects.toThrow(
-        InternalServerErrorException,
+      await expect(service.exchangeFirebaseToken('valid-id-token')).rejects.toThrow(
+        UnauthorizedException,
       );
-      expect(firebase.auth.deleteUser).not.toHaveBeenCalled();
+      expect(supabase.createProfileWithBonus).not.toHaveBeenCalled();
     });
 
-    it('still returns success when Firebase deleteUser fails (non-fatal)', async () => {
-      await build({}, { findProfileByAuthUid: jest.fn().mockResolvedValue(mockProfile) });
-      firebase.auth.deleteUser = jest.fn().mockRejectedValue(new Error('firebase-user-not-found'));
+    it('still creates the profile when the Firebase lookup fails for another reason', async () => {
+      await build();
+      firebase.auth.getUser = jest.fn().mockRejectedValue(new Error('network timeout'));
 
-      const result = await service.deleteAccount('valid-token');
-      expect(result.message).toContain('deleted');
+      const session = await service.exchangeFirebaseToken('valid-id-token');
+
+      expect(supabase.createProfileWithBonus).toHaveBeenCalledWith(
+        expect.objectContaining({ email: MOCK_EMAIL, auth_uid: MOCK_FIREBASE_UID }),
+      );
+      expect(session.profile.id).toBe(MOCK_PROFILE_ID);
+    });
+
+    it('never looks up Firebase for an already-linked profile', async () => {
+      await build({}, { findProfileByAuthUid: jest.fn().mockResolvedValue(mockProfile) });
+
+      await service.exchangeFirebaseToken('valid-id-token');
+
+      expect(firebase.auth.getUser).not.toHaveBeenCalled();
     });
   });
 });
