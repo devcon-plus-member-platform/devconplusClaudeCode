@@ -21,7 +21,7 @@ import { RateLimitGuard } from '../common/throttler/rate-limit.guard';
 import type { Profile } from '../supabase/types';
 import { CompleteProfileDto } from './dto/complete-profile.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
-import { MAX_AVATAR_BYTES, UsersService } from './users.service';
+import { type DeleteAccountResult, MAX_AVATAR_BYTES, UsersService } from './users.service';
 
 @Controller('users')
 export class UsersController {
@@ -78,15 +78,15 @@ export class UsersController {
   }
 
   /**
-   * DELETE /api/users/me — delete the caller's own account.
-   * Removes the profile row (FK cascades handle related data).
-   * Client is responsible for signing out after a successful response.
+   * DELETE /api/users/me — delete the caller's own account: their records,
+   * profile, avatar and Firebase sign-in (see UsersService.deleteOwnAccount).
+   * Refused for super_admin. The client signs out after a successful response.
    */
   @Delete('me')
-  @HttpCode(HttpStatus.NO_CONTENT)
+  @HttpCode(HttpStatus.OK)
   @UseGuards(AuthGuard)
-  deleteMe(@CurrentUser() user: AuthenticatedUser): Promise<void> {
-    return this.usersService.deleteAccount(user.profileId, user.firebaseUid);
+  deleteMe(@CurrentUser() user: AuthenticatedUser): Promise<DeleteAccountResult> {
+    return this.usersService.deleteOwnAccount(user);
   }
 
   /**
