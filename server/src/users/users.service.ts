@@ -1,6 +1,17 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import type { AuthenticatedUser } from '../auth/auth.guard';
 import { AppCacheService } from '../cache/app-cache.service';
 import { CacheKeys } from '../cache/cache-keys';
+import { isFirebaseUserNotFound } from '../firebase/firebase-errors';
+import { FirebaseService } from '../firebase/firebase.service';
 import type { Profile } from '../supabase/types';
 import type { CompleteProfileDto } from './dto/complete-profile.dto';
 import type { UpdateProfileDto } from './dto/update-profile.dto';
@@ -31,11 +42,27 @@ function detectMimeFromBuffer(buffer: Buffer): string | null {
   return null;
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** What happened to the person's Firebase sign-in after their data was deleted. */
+export interface DeleteAccountResult {
+  /**
+   * true:  the sign-in was deleted, or there wasn't one.
+   * false: it couldn't be deleted. It stays disabled, so it can't be used.
+   */
+  signInRemoved: boolean;
+}
+
 @Injectable()
 export class UsersService {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(
     private readonly usersRepo: UsersRepository,
     private readonly cache: AppCacheService,
+    private readonly firebase: FirebaseService,
   ) {}
 
   // GET /api/users/me reads fresh (never the cached guard profile), so the
@@ -88,11 +115,44 @@ export class UsersService {
     return profile;
   }
 
-  async deleteAccount(userId: string, authUid?: string | null): Promise<void> {
-    await this.usersRepo.deleteAccount(userId);
-    // Drop the deleted user's cached profile immediately so a still-valid token
-    // cannot ride a cached profile until the TTL expires.
-    await this.invalidateAuthProfile(authUid);
+  /**
+   * DELETE /api/users/me: any role except super_admin. A super_admin is deleted
+   * by another super_admin from Admin → Users, so the platform can't lose its
+   * last one by accident.
+   */
+  async deleteOwnAccount(user: AuthenticatedUser): Promise<DeleteAccountResult> {
+    // Re-read the profile instead of trusting the guard's cached copy (up to 30 s old).
+    const profile = await this.usersRepo.findByIdOrNull(user.profileId);
+    if (!profile) throw new NotFoundException('Account not found');
+    if (profile.role === 'super_admin') {
+      throw new ForbiddenException(
+        "Super admin accounts can't be deleted here. Ask another super admin to delete it from Admin → Users.",
+      );
+    }
+    const result = await this.deleteAccount(profile);
+    this.logger.log(`Account ${profile.id} deleted by its owner`);
+    return result;
+  }
+
+  /**
+   * DELETE /api/admin/users/:id (hq_admin+). Admins delete their own account from
+   * Privacy & Security instead, and only a super_admin can delete a super_admin
+   * (the same rule AdminService.updateUserRole applies to role changes).
+   */
+  async deleteUserAsAdmin(targetId: string, actor: AuthenticatedUser): Promise<DeleteAccountResult> {
+    if (targetId === actor.profileId) {
+      throw new BadRequestException(
+        "You can't delete your own account here. Use Privacy & Security in your profile.",
+      );
+    }
+    const target = await this.usersRepo.findByIdOrNull(targetId);
+    if (!target) throw new NotFoundException('User not found');
+    if (target.role === 'super_admin' && actor.profile.role !== 'super_admin') {
+      throw new ForbiddenException('Only a super admin can delete a super admin account.');
+    }
+    const result = await this.deleteAccount(target);
+    this.logger.log(`Account ${target.id} deleted by admin ${actor.profileId}`);
+    return result;
   }
 
   async uploadAvatar(
@@ -120,6 +180,87 @@ export class UsersService {
     await this.invalidateAuthProfile(authUid);
 
     return avatarUrl;
+  }
+
+  /**
+   * Deletes everything for one person. The order keeps every failure safe:
+   *  1. Block their Firebase sign-in, so no new session can start (and no new
+   *     profile can be created at sign-in) while their data is deleted.
+   *     If this fails, stop: nothing has changed.
+   *  2. Delete their records and profile in one transaction.
+   *     If this fails, unblock the sign-in: nothing has changed.
+   *  3. Clear the cached profile and remove the avatar file.
+   *  4. Delete the sign-in. If this fails, it stays blocked, so it can't be used.
+   */
+  private async deleteAccount(profile: Profile): Promise<DeleteAccountResult> {
+    const authUid = profile.auth_uid;
+    const blockedByUs = authUid ? await this.blockSignIn(authUid) : false;
+
+    let deleted: boolean;
+    try {
+      deleted = await this.usersRepo.deleteAccount(profile.id);
+    } catch (err) {
+      if (blockedByUs && authUid) await this.unblockSignIn(authUid);
+      throw err;
+    }
+    if (!deleted) {
+      // Another request deleted this profile a moment ago; it finishes the cleanup.
+      throw new NotFoundException('Account not found');
+    }
+
+    // A still-valid ID token must not ride the cached profile until the TTL expires.
+    await this.invalidateAuthProfile(authUid);
+    await this.removeAvatarSafe(profile.id);
+    const signInRemoved = authUid ? await this.deleteSignIn(authUid) : true;
+    return { signInRemoved };
+  }
+
+  /** Disables the Firebase user. Returns true only if this call is what disabled it. */
+  private async blockSignIn(authUid: string): Promise<boolean> {
+    try {
+      const fbUser = await this.firebase.auth.getUser(authUid);
+      if (fbUser.disabled) return false;
+      await this.firebase.auth.updateUser(authUid, { disabled: true });
+      return true;
+    } catch (err) {
+      if (isFirebaseUserNotFound(err)) return false;
+      this.logger.error(`Could not disable sign-in for uid=${authUid} before deletion: ${errorMessage(err)}`);
+      throw new ServiceUnavailableException(
+        'The account could not be deleted right now. Nothing was deleted. Please try again.',
+      );
+    }
+  }
+
+  private async unblockSignIn(authUid: string): Promise<void> {
+    try {
+      await this.firebase.auth.updateUser(authUid, { disabled: false });
+    } catch (err) {
+      this.logger.error(
+        `Deletion failed and the sign-in for uid=${authUid} could not be re-enabled: ${errorMessage(err)}`,
+      );
+    }
+  }
+
+  /** Deletes the Firebase user. Returns false if it couldn't (it then stays disabled). */
+  private async deleteSignIn(authUid: string): Promise<boolean> {
+    try {
+      await this.firebase.auth.deleteUser(authUid);
+      return true;
+    } catch (err) {
+      if (isFirebaseUserNotFound(err)) return true;
+      this.logger.error(
+        `Account data deleted, but Firebase user uid=${authUid} could not be deleted (it stays disabled): ${errorMessage(err)}`,
+      );
+      return false;
+    }
+  }
+
+  private async removeAvatarSafe(userId: string): Promise<void> {
+    try {
+      await this.usersRepo.removeAvatarFiles(userId);
+    } catch (err) {
+      this.logger.warn(`Avatar cleanup failed for deleted profile ${userId}: ${errorMessage(err)}`);
+    }
   }
 
   /** Bust the AuthGuard's cached profile for this user (no-op when authUid absent). */

@@ -2,7 +2,6 @@ import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
-import { AuthGuard, AuthenticatedUser } from './auth.guard';
 import { RateLimitGuard } from '../common/throttler/rate-limit.guard';
 
 // ── Mock factories ────────────────────────────────────────────────────────
@@ -16,7 +15,6 @@ function makeAuthService() {
     emailReset:            jest.fn().mockResolvedValue({ message: 'Reset link sent.' }),
     verifyEmail:           jest.fn().mockResolvedValue('http://localhost:5173/email-confirm?status=success'),
     resendVerification:    jest.fn().mockResolvedValue({ message: 'Resent.' }),
-    deleteAccount:         jest.fn().mockResolvedValue({ message: 'Account deleted.' }),
   };
 }
 
@@ -32,12 +30,6 @@ function makeConfig() {
     }),
   };
 }
-
-const MOCK_AUTH_USER: AuthenticatedUser = {
-  firebaseUid: 'firebase-uid-abc123',
-  profileId:   'profile-uuid',
-  profile:     {} as AuthenticatedUser['profile'],
-};
 
 // ── Suite ─────────────────────────────────────────────────────────────────
 
@@ -55,8 +47,6 @@ describe('AuthController', () => {
         { provide: ConfigService,  useValue: makeConfig() },
       ],
     })
-      .overrideGuard(AuthGuard)
-      .useValue({ canActivate: () => true })
       .overrideGuard(RateLimitGuard)
       .useValue({ canActivate: () => true })
       .compile();
@@ -174,15 +164,6 @@ describe('AuthController', () => {
         'user@devcon.ph',
         '/events/some-event/register',
       );
-    });
-  });
-
-  // ── DELETE /auth/account ─────────────────────────────────────────────
-
-  describe('deleteAccount', () => {
-    it('passes id_token to auth.deleteAccount (ignores the @CurrentUser injection)', async () => {
-      await controller.deleteAccount({ id_token: 'delete.tok' }, MOCK_AUTH_USER);
-      expect(authService.deleteAccount).toHaveBeenCalledWith('delete.tok');
     });
   });
 });

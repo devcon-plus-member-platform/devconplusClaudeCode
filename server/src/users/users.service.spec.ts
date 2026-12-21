@@ -1,6 +1,14 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  InternalServerErrorException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import type { AuthenticatedUser } from '../auth/auth.guard';
 import { AppCacheService } from '../cache/app-cache.service';
+import { FirebaseService } from '../firebase/firebase.service';
 import type { Profile } from '../supabase/types';
 import { UsersRepository } from './users.repository';
 import { MAX_AVATAR_BYTES, UsersService } from './users.service';
@@ -64,11 +72,32 @@ const makeFile = (
 function makeUsersRepo() {
   return {
     findById:     jest.fn().mockResolvedValue(mockProfile),
+    findByIdOrNull: jest.fn().mockResolvedValue(mockProfile),
     update:       jest.fn().mockResolvedValue(mockProfile),
     uploadAvatar: jest.fn().mockResolvedValue('https://cdn.supabase.co/avatars/user.jpg'),
-    deleteAccount: jest.fn().mockResolvedValue(undefined),
+    deleteAccount: jest.fn().mockResolvedValue(true),
+    removeAvatarFiles: jest.fn().mockResolvedValue(undefined),
   };
 }
+
+function makeFirebase() {
+  return {
+    auth: {
+      getUser:    jest.fn().mockResolvedValue({ uid: 'firebase-uid', disabled: false }),
+      updateUser: jest.fn().mockResolvedValue(undefined),
+      deleteUser: jest.fn().mockResolvedValue(undefined),
+    },
+  };
+}
+
+const firebaseNotFound = () =>
+  Object.assign(new Error('There is no user record'), { code: 'auth/user-not-found' });
+
+const asUser = (profile: Profile): AuthenticatedUser => ({
+  firebaseUid: profile.auth_uid ?? 'firebase-uid',
+  profileId: profile.id,
+  profile,
+});
 
 function makeCache() {
   return {
@@ -85,15 +114,18 @@ describe('UsersService', () => {
   let service: UsersService;
   let repo: ReturnType<typeof makeUsersRepo>;
   let cache: ReturnType<typeof makeCache>;
+  let firebase: ReturnType<typeof makeFirebase>;
 
   beforeEach(async () => {
     repo = makeUsersRepo();
     cache = makeCache();
+    firebase = makeFirebase();
     const module = await Test.createTestingModule({
       providers: [
         UsersService,
         { provide: UsersRepository, useValue: repo },
         { provide: AppCacheService, useValue: cache },
+        { provide: FirebaseService, useValue: firebase },
       ],
     }).compile();
     service = module.get(UsersService);
@@ -222,6 +254,194 @@ describe('UsersService', () => {
       expect(await service.uploadAvatar(MOCK_USER_ID, file)).toBe(
         'https://cdn.supabase.co/avatars/user.jpg',
       );
+    });
+  });
+
+  // ── deleteOwnAccount ─────────────────────────────────────────────────
+
+  describe('deleteOwnAccount', () => {
+    it('disables the sign-in, deletes the data, then deletes the sign-in', async () => {
+      const result = await service.deleteOwnAccount(asUser(mockProfile));
+
+      expect(firebase.auth.updateUser).toHaveBeenCalledWith('firebase-uid', { disabled: true });
+      expect(repo.deleteAccount).toHaveBeenCalledWith(MOCK_USER_ID);
+      expect(firebase.auth.deleteUser).toHaveBeenCalledWith('firebase-uid');
+      expect(result).toEqual({ signInRemoved: true });
+
+      const disabledAt = firebase.auth.updateUser.mock.invocationCallOrder[0];
+      const dataDeletedAt = repo.deleteAccount.mock.invocationCallOrder[0];
+      const signInDeletedAt = firebase.auth.deleteUser.mock.invocationCallOrder[0];
+      expect(disabledAt).toBeLessThan(dataDeletedAt);
+      expect(dataDeletedAt).toBeLessThan(signInDeletedAt);
+    });
+
+    it('clears the cached profile and removes the avatar files', async () => {
+      await service.deleteOwnAccount(asUser(mockProfile));
+
+      expect(cache.del).toHaveBeenCalledWith('authprofile:firebase-uid');
+      expect(repo.removeAvatarFiles).toHaveBeenCalledWith(MOCK_USER_ID);
+    });
+
+    it('refuses a super_admin and changes nothing', async () => {
+      repo.findByIdOrNull.mockResolvedValue({ ...mockProfile, role: 'super_admin' });
+
+      await expect(service.deleteOwnAccount(asUser(mockProfile))).rejects.toThrow(ForbiddenException);
+      expect(firebase.auth.updateUser).not.toHaveBeenCalled();
+      expect(repo.deleteAccount).not.toHaveBeenCalled();
+    });
+
+    it('checks the role from the database, not the cached copy on the request', async () => {
+      // The guard's cached profile still says member; the database says super_admin.
+      repo.findByIdOrNull.mockResolvedValue({ ...mockProfile, role: 'super_admin' });
+      const cachedAsMember = asUser({ ...mockProfile, role: 'member' });
+
+      await expect(service.deleteOwnAccount(cachedAsMember)).rejects.toThrow(ForbiddenException);
+      expect(repo.findByIdOrNull).toHaveBeenCalledWith(MOCK_USER_ID);
+    });
+
+    it('throws NotFound when the profile is already gone', async () => {
+      repo.findByIdOrNull.mockResolvedValue(null);
+
+      await expect(service.deleteOwnAccount(asUser(mockProfile))).rejects.toThrow(NotFoundException);
+      expect(repo.deleteAccount).not.toHaveBeenCalled();
+    });
+
+    it('re-enables the sign-in and deletes nothing else when the data step fails', async () => {
+      repo.deleteAccount.mockRejectedValue(new InternalServerErrorException('Nothing was deleted'));
+
+      await expect(service.deleteOwnAccount(asUser(mockProfile))).rejects.toThrow(
+        InternalServerErrorException,
+      );
+      expect(firebase.auth.updateUser).toHaveBeenLastCalledWith('firebase-uid', { disabled: false });
+      expect(firebase.auth.deleteUser).not.toHaveBeenCalled();
+      expect(cache.del).not.toHaveBeenCalled();
+      expect(repo.removeAvatarFiles).not.toHaveBeenCalled();
+    });
+
+    it('stops before touching any data when the sign-in cannot be disabled', async () => {
+      firebase.auth.updateUser.mockRejectedValue(new Error('Firebase unavailable'));
+
+      await expect(service.deleteOwnAccount(asUser(mockProfile))).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+      expect(repo.deleteAccount).not.toHaveBeenCalled();
+    });
+
+    it('leaves an already-disabled sign-in disabled when the data step fails', async () => {
+      firebase.auth.getUser.mockResolvedValue({ uid: 'firebase-uid', disabled: true });
+      repo.deleteAccount.mockRejectedValue(new InternalServerErrorException('Nothing was deleted'));
+
+      await expect(service.deleteOwnAccount(asUser(mockProfile))).rejects.toThrow();
+      expect(firebase.auth.updateUser).not.toHaveBeenCalled();
+    });
+
+    it('still deletes the data when Firebase no longer has the user', async () => {
+      firebase.auth.getUser.mockRejectedValue(firebaseNotFound());
+      firebase.auth.deleteUser.mockRejectedValue(firebaseNotFound());
+
+      const result = await service.deleteOwnAccount(asUser(mockProfile));
+
+      expect(repo.deleteAccount).toHaveBeenCalledWith(MOCK_USER_ID);
+      expect(result).toEqual({ signInRemoved: true });
+    });
+
+    it('reports signInRemoved=false (and still succeeds) when the sign-in cannot be deleted', async () => {
+      firebase.auth.deleteUser.mockRejectedValue(new Error('Firebase unavailable'));
+
+      const result = await service.deleteOwnAccount(asUser(mockProfile));
+
+      expect(repo.deleteAccount).toHaveBeenCalledWith(MOCK_USER_ID);
+      expect(result).toEqual({ signInRemoved: false });
+    });
+
+    it('does not fail the deletion when the avatar cleanup fails', async () => {
+      repo.removeAvatarFiles.mockRejectedValue(new Error('storage down'));
+
+      await expect(service.deleteOwnAccount(asUser(mockProfile))).resolves.toEqual({
+        signInRemoved: true,
+      });
+    });
+
+    it('skips Firebase entirely for a profile that was never linked to a sign-in', async () => {
+      repo.findByIdOrNull.mockResolvedValue({ ...mockProfile, auth_uid: null });
+
+      const result = await service.deleteOwnAccount(asUser(mockProfile));
+
+      expect(firebase.auth.getUser).not.toHaveBeenCalled();
+      expect(firebase.auth.deleteUser).not.toHaveBeenCalled();
+      expect(repo.deleteAccount).toHaveBeenCalledWith(MOCK_USER_ID);
+      expect(result).toEqual({ signInRemoved: true });
+    });
+
+    it('throws NotFound (and leaves the sign-in disabled) when another request deleted it first', async () => {
+      repo.deleteAccount.mockResolvedValue(false);
+
+      await expect(service.deleteOwnAccount(asUser(mockProfile))).rejects.toThrow(NotFoundException);
+      expect(firebase.auth.updateUser).toHaveBeenCalledTimes(1); // disabled, never re-enabled
+      expect(firebase.auth.deleteUser).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── deleteUserAsAdmin ────────────────────────────────────────────────
+
+  describe('deleteUserAsAdmin', () => {
+    const TARGET_ID = '4a8e1b7c-0000-4000-a000-000000000002';
+    const target: Profile = { ...mockProfile, id: TARGET_ID, auth_uid: 'target-firebase-uid' };
+    const hqAdmin = asUser({ ...mockProfile, role: 'hq_admin' });
+    const superAdmin = asUser({ ...mockProfile, role: 'super_admin' });
+
+    beforeEach(() => {
+      repo.findByIdOrNull.mockResolvedValue(target);
+    });
+
+    it('deletes another user and their sign-in', async () => {
+      const result = await service.deleteUserAsAdmin(TARGET_ID, hqAdmin);
+
+      expect(repo.deleteAccount).toHaveBeenCalledWith(TARGET_ID);
+      expect(firebase.auth.deleteUser).toHaveBeenCalledWith('target-firebase-uid');
+      expect(cache.del).toHaveBeenCalledWith('authprofile:target-firebase-uid');
+      expect(result).toEqual({ signInRemoved: true });
+    });
+
+    it('refuses to delete your own account from the admin page', async () => {
+      await expect(service.deleteUserAsAdmin(MOCK_USER_ID, hqAdmin)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(repo.deleteAccount).not.toHaveBeenCalled();
+    });
+
+    it('does not let an hq_admin delete a super_admin', async () => {
+      repo.findByIdOrNull.mockResolvedValue({ ...target, role: 'super_admin' });
+
+      await expect(service.deleteUserAsAdmin(TARGET_ID, hqAdmin)).rejects.toThrow(ForbiddenException);
+      expect(firebase.auth.updateUser).not.toHaveBeenCalled();
+      expect(repo.deleteAccount).not.toHaveBeenCalled();
+    });
+
+    it('lets a super_admin delete another super_admin', async () => {
+      repo.findByIdOrNull.mockResolvedValue({ ...target, role: 'super_admin' });
+
+      await service.deleteUserAsAdmin(TARGET_ID, superAdmin);
+
+      expect(repo.deleteAccount).toHaveBeenCalledWith(TARGET_ID);
+    });
+
+    it.each(['member', 'chapter_officer', 'hq_admin'] as const)(
+      'lets an hq_admin delete a %s',
+      async (role) => {
+        repo.findByIdOrNull.mockResolvedValue({ ...target, role });
+
+        await service.deleteUserAsAdmin(TARGET_ID, hqAdmin);
+
+        expect(repo.deleteAccount).toHaveBeenCalledWith(TARGET_ID);
+      },
+    );
+
+    it('throws NotFound for an unknown user id', async () => {
+      repo.findByIdOrNull.mockResolvedValue(null);
+
+      await expect(service.deleteUserAsAdmin(TARGET_ID, hqAdmin)).rejects.toThrow(NotFoundException);
+      expect(repo.deleteAccount).not.toHaveBeenCalled();
     });
   });
 });

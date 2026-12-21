@@ -376,8 +376,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   deleteAccount: async () => {
+    // Deletes the profile, records, avatar and Firebase sign-in server-side.
+    // Throws (and changes nothing locally) if the server refused or failed.
     await apiFetch('/api/users/me', { method: 'DELETE' })
-    await supabase.auth.signOut()
+
+    // The account is gone: drop the local session now, then sign out of Firebase
+    // too. Leaving Firebase signed in would keep a session for a deleted account.
+    setBridgeToken(null)
+    set({ user: null, initials: '', chapterName: null, isOrganizerSession: false, isOAuthOnly: false })
+    try {
+      await get().signOut()
+    } catch (err) {
+      // The deletion already succeeded; a failed sign-out must not report it as failed.
+      console.warn('[deleteAccount] sign-out after deletion failed:', err)
+    }
   },
 
   resetPassword: async (email, captchaToken) => {

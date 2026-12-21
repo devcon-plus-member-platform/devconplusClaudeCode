@@ -1,4 +1,4 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 
 import { BaseRepository } from '../common/repository/base.repository';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -20,6 +20,8 @@ const MIME_TO_EXT: Record<string, string> = {
 
 @Injectable()
 export class UsersRepository extends BaseRepository {
+  private readonly logger = new Logger(UsersRepository.name);
+
   constructor(supabase: SupabaseService) {
     super(supabase);
   }
@@ -33,6 +35,16 @@ export class UsersRepository extends BaseRepository {
     return this.unwrap(result as { data: Profile | null; error: { message: string } | null });
   }
 
+  /** Like findById, but returns null instead of failing when no profile has that id. */
+  async findByIdOrNull(id: string): Promise<Profile | null> {
+    const result = await this.db
+      .from('profiles')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    return this.unwrapMaybe(result as { data: Profile | null; error: { message: string } | null });
+  }
+
   async isUsernameAvailable(username: string): Promise<boolean> {
     const { data } = await this.db
       .from('profiles')
@@ -42,9 +54,36 @@ export class UsersRepository extends BaseRepository {
     return !data;
   }
 
-  async deleteAccount(userId: string): Promise<void> {
-    const { error } = await this.db.from('profiles').delete().eq('id', userId);
-    if (error) throw new InternalServerErrorException(`Account deletion failed: ${error.message}`);
+  /**
+   * Deletes a person's records and profile in one transaction via the
+   * delete_user_account() function (20261208_delete_user_account.sql): either
+   * everything is deleted or nothing is. Shared records they created (events,
+   * posts, announcements, reviews) are kept with the link to them cleared.
+   *
+   * Returns false when no profile has that id (nothing changed).
+   */
+  async deleteAccount(userId: string): Promise<boolean> {
+    const { data, error } = await this.db.rpc('delete_user_account', { p_user_id: userId });
+    if (error) {
+      this.logger.error(`delete_user_account failed for profile ${userId}: ${error.message}`);
+      throw new InternalServerErrorException(
+        'The account could not be deleted. Nothing was deleted. Please try again.',
+      );
+    }
+    return data === true;
+  }
+
+  /** Removes every file in the person's avatars/<userId>/ folder. */
+  async removeAvatarFiles(userId: string): Promise<void> {
+    const bucket = this.db.storage.from('avatars');
+    const { data, error } = await bucket.list(userId);
+    if (error) throw new InternalServerErrorException(`Avatar listing failed: ${error.message}`);
+
+    const paths = (data ?? []).map((file) => `${userId}/${file.name}`);
+    if (paths.length === 0) return;
+
+    const { error: removeError } = await bucket.remove(paths);
+    if (removeError) throw new InternalServerErrorException(`Avatar removal failed: ${removeError.message}`);
   }
 
   async update(id: string, patch: Partial<Profile>): Promise<Profile> {

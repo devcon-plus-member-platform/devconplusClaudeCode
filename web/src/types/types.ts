@@ -218,6 +218,17 @@ export interface BulkRegistrationResult {
   stoppedReason: 'capacity_full' | null
 }
 
+/**
+ * Response of `POST /api/registrations/:id/revoke` (Revoke Approval).
+ * Mirrors `RevokeApprovalResult` in `server/src/registrations/registrations.service.ts`.
+ */
+export interface RevokeApprovalResult {
+  /** True when the in-app notice was saved (it shows in the member's /notifications inbox). */
+  notifiedInApp: boolean
+  /** True when the member was emailed; false when the email could not be sent. */
+  emailed: boolean
+}
+
 export interface EventRegistration {
   id: string
   event_id: string
@@ -402,4 +413,13 @@ export interface MissionSubmission {
   status: SubmissionStatus
   admin_remarks: string | null
   submitted_at: string
+}
+
+/** Response from DELETE /api/users/me and DELETE /api/admin/users/:id. */
+export interface DeleteAccountResult {
+  /**
+   * true:  the Firebase sign-in was deleted, or there wasn't one.
+   * false: the data was deleted but the sign-in couldn't be; it stays disabled.
+   */
+  signInRemoved: boolean
 }
