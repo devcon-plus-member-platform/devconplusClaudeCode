@@ -1,6 +1,7 @@
 import { Test } from '@nestjs/testing';
 import { AuthenticatedUser, AuthGuard } from '../auth/auth.guard';
 import { RolesGuard } from '../common/authz/roles.guard';
+import { UsersService } from '../users/users.service';
 import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
 
@@ -27,15 +28,26 @@ function makeService() {
   };
 }
 
+function makeUsersService() {
+  return {
+    deleteUserAsAdmin: jest.fn().mockResolvedValue({ signInRemoved: true }),
+  };
+}
+
 describe('AdminController', () => {
   let controller: AdminController;
   let service: ReturnType<typeof makeService>;
+  let users: ReturnType<typeof makeUsersService>;
 
   beforeEach(async () => {
     service = makeService();
+    users = makeUsersService();
     const module = await Test.createTestingModule({
       controllers: [AdminController],
-      providers: [{ provide: AdminService, useValue: service }],
+      providers: [
+        { provide: AdminService, useValue: service },
+        { provide: UsersService, useValue: users },
+      ],
     })
       .overrideGuard(AuthGuard).useValue({ canActivate: () => true })
       .overrideGuard(RolesGuard).useValue({ canActivate: () => true })
@@ -67,5 +79,11 @@ describe('AdminController', () => {
   it('getEventCreators — delegates to service', async () => {
     await controller.getEventCreators();
     expect(service.getEventCreators).toHaveBeenCalled();
+  });
+
+  it('deleteUser — passes the id param and the caller to UsersService (rules live there)', async () => {
+    const result = await controller.deleteUser({ id: USER_ID }, mockCaller);
+    expect(users.deleteUserAsAdmin).toHaveBeenCalledWith(USER_ID, mockCaller);
+    expect(result).toEqual({ signInRemoved: true });
   });
 });

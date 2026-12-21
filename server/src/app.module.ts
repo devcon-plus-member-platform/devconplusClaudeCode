@@ -28,6 +28,7 @@ import { ReferralsModule } from './referrals/referrals.module';
 import { JobsModule } from './jobs/jobs.module';
 import { EventsModule } from './events/events.module';
 import { AnnouncementsModule } from './announcements/announcements.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { RequestLoggingInterceptor } from './common/interceptors/request-logging.interceptor';
 
 @Module({
@@ -74,6 +75,7 @@ import { RequestLoggingInterceptor } from './common/interceptors/request-logging
     JobsModule,
     EventsModule,
     AnnouncementsModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [

@@ -1,5 +1,7 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { AuthenticatedUser } from '../auth/auth.guard';
+import type { EmailService } from '../email/email.service';
+import type { NotificationsService } from '../notifications/notifications.service';
 import type { Profile, Registration } from '../supabase/types';
 import { RegistrationsRepository } from './registrations.repository';
 import { RegistrationsService } from './registrations.service';
@@ -26,6 +28,25 @@ const mockReg: Registration = {
   registered_at: null, approved_at: null,
 };
 
+const approvedCtx = {
+  user_id: 'member-1', event_id: EVENT_ID,
+  status: 'approved', checked_in: false,
+  member_name: 'Juan dela Cruz', member_email: 'juan@example.com',
+  event_title: 'DEVCON Summit', event_slug: 'devcon-summit',
+};
+
+function makeNotifications() {
+  return {
+    notifyRegistrationRevoked: jest.fn().mockResolvedValue(true),
+  } as unknown as jest.Mocked<NotificationsService>;
+}
+
+function makeEmail() {
+  return {
+    sendRegistrationRevokedEmail: jest.fn().mockResolvedValue(undefined),
+  } as unknown as jest.Mocked<EmailService>;
+}
+
 // ── Mock factory ──────────────────────────────────────────────────────────────
 
 function makeRepo(eventChapterId: string | null = CH_1) {
@@ -45,7 +66,9 @@ function makeRepo(eventChapterId: string | null = CH_1) {
     // and every reject lands — individual tests override to model the edge cases.
     findEventRegistrationStatuses: jest.fn().mockResolvedValue([{ id: REG_ID, status: 'pending' }]),
     rejectRegistrationsInEvent:    jest.fn().mockImplementation((_e: string, ids: string[]) => Promise.resolve([...ids])),
-    revertRegistration:        jest.fn().mockResolvedValue(undefined),
+    revertRegistration:        jest.fn().mockResolvedValue(true),
+    findRevokeContext:         jest.fn().mockResolvedValue(approvedCtx),
+    revokeApproval:            jest.fn().mockResolvedValue(true),
     manualCheckin:             jest.fn().mockResolvedValue({ success: true, member_name: 'Juan', points_awarded: 200 }),
   } as unknown as jest.Mocked<RegistrationsRepository>;
 }
@@ -55,10 +78,14 @@ function makeRepo(eventChapterId: string | null = CH_1) {
 describe('RegistrationsService', () => {
   let service: RegistrationsService;
   let repo: jest.Mocked<RegistrationsRepository>;
+  let email: jest.Mocked<EmailService>;
+  let notifications: jest.Mocked<NotificationsService>;
 
   beforeEach(() => {
     repo = makeRepo();
-    service = new RegistrationsService(repo);
+    email = makeEmail();
+    notifications = makeNotifications();
+    service = new RegistrationsService(repo, email, notifications);
   });
 
   // ── Member ────────────────────────────────────────────────────────────────
@@ -152,14 +179,14 @@ describe('RegistrationsService', () => {
 
     it('throws ForbiddenException for officer in different chapter', async () => {
       repo = makeRepo(CH_1); // event is CH_1
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await expect(service.approveRegistration(officer2, REG_ID)).rejects.toBeInstanceOf(ForbiddenException);
       expect(repo.approveRegistration).not.toHaveBeenCalled();
     });
 
     it('hq_admin bypasses chapter scope', async () => {
       repo = makeRepo(CH_2); // event is CH_2, admin is CH_1
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await service.approveRegistration(admin, REG_ID);
       expect(repo.approveRegistration).toHaveBeenCalled();
     });
@@ -192,7 +219,7 @@ describe('RegistrationsService', () => {
 
     it('throws ForbiddenException for an officer in another chapter, before any write', async () => {
       repo = makeRepo(CH_1);
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await expect(service.bulkApprove(officer2, EVENT_ID, IDS)).rejects.toBeInstanceOf(ForbiddenException);
       expect(repo.approveRegistration).not.toHaveBeenCalled();
     });
@@ -261,7 +288,7 @@ describe('RegistrationsService', () => {
     it('hq_admin bypasses chapter scope', async () => {
       repo = makeRepo(CH_2);
       repo.findEventRegistrationStatuses.mockResolvedValue(allPending);
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await service.bulkApprove(admin, EVENT_ID, IDS);
       expect(repo.approveRegistration).toHaveBeenCalledTimes(3);
     });
@@ -299,7 +326,7 @@ describe('RegistrationsService', () => {
 
     it('throws ForbiddenException for an officer in another chapter, before any write', async () => {
       repo = makeRepo(CH_1);
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await expect(service.bulkReject(officer2, EVENT_ID, IDS)).rejects.toBeInstanceOf(ForbiddenException);
       expect(repo.rejectRegistrationsInEvent).not.toHaveBeenCalled();
     });
@@ -321,14 +348,14 @@ describe('RegistrationsService', () => {
   describe('getEventRegistrants', () => {
     it('chapter scope prevents officer from reading another chapter event', async () => {
       repo = makeRepo(CH_1);
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await expect(service.getEventRegistrants(officer2, EVENT_ID)).rejects.toBeInstanceOf(ForbiddenException);
       expect(repo.findByEvent).not.toHaveBeenCalled();
     });
 
     it('hq_admin can read any chapter event', async () => {
       repo = makeRepo(CH_2);
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await service.getEventRegistrants(admin, EVENT_ID);
       expect(repo.findByEvent).toHaveBeenCalledWith(EVENT_ID);
     });
@@ -336,7 +363,7 @@ describe('RegistrationsService', () => {
     it('throws NotFoundException when the event does not exist', async () => {
       repo = makeRepo();
       repo.findEventChapterScope.mockResolvedValue(null);
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await expect(service.getEventRegistrants(officer1, EVENT_ID)).rejects.toBeInstanceOf(NotFoundException);
       expect(repo.findByEvent).not.toHaveBeenCalled();
     });
@@ -344,16 +371,115 @@ describe('RegistrationsService', () => {
     // HQ / program event (chapter_id === null) — restricted to HQ admins.
     it('forbids a chapter officer from reading registrants of an HQ (null-chapter) event', async () => {
       repo = makeRepo(null);
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await expect(service.getEventRegistrants(officer1, EVENT_ID)).rejects.toBeInstanceOf(ForbiddenException);
       expect(repo.findByEvent).not.toHaveBeenCalled();
     });
 
     it('lets an hq_admin read registrants of an HQ (null-chapter) event', async () => {
       repo = makeRepo(null);
-      service = new RegistrationsService(repo);
+      service = new RegistrationsService(repo, email, notifications);
       await service.getEventRegistrants(admin, EVENT_ID);
       expect(repo.findByEvent).toHaveBeenCalledWith(EVENT_ID);
+    });
+  });
+
+  // ── Undo rejection (revert) ───────────────────────────────────────────────
+
+  describe('revertRegistration', () => {
+    it('moves a rejected registration back to pending', async () => {
+      await service.revertRegistration(officer1, REG_ID);
+      expect(repo.revertRegistration).toHaveBeenCalledWith(REG_ID);
+    });
+
+    it('refuses a registration that is not rejected (no backdoor revoke for approved rows)', async () => {
+      repo.revertRegistration.mockResolvedValue(false);
+      await expect(service.revertRegistration(officer1, REG_ID)).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('keeps chapter scope: an officer from another chapter is refused before any write', async () => {
+      await expect(service.revertRegistration(officer2, REG_ID)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(repo.revertRegistration).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── Revoke Approval ───────────────────────────────────────────────────────
+
+  describe('revokeApproval', () => {
+    const superAdmin = makeUser('super_admin', CH_2, 'super-1');
+
+    it('revokes an approved, not-checked-in registration and notifies the member in-app and by email', async () => {
+      const result = await service.revokeApproval(admin, REG_ID);
+
+      expect(repo.revokeApproval).toHaveBeenCalledWith(REG_ID);
+      expect(notifications.notifyRegistrationRevoked).toHaveBeenCalledWith('member-1', EVENT_ID);
+      expect(email.sendRegistrationRevokedEmail).toHaveBeenCalledWith(
+        'juan@example.com', 'Juan dela Cruz', 'DEVCON Summit', 'devcon-summit',
+      );
+      expect(result).toEqual({ notifiedInApp: true, emailed: true });
+    });
+
+    it('works for an HQ Admin on another chapter event and for a Super Admin on an HQ (null-chapter) event', async () => {
+      repo = makeRepo(CH_2);
+      service = new RegistrationsService(repo, email, notifications);
+      await expect(service.revokeApproval(admin, REG_ID)).resolves.toEqual({ notifiedInApp: true, emailed: true });
+
+      repo = makeRepo(null);
+      service = new RegistrationsService(repo, email, notifications);
+      await expect(service.revokeApproval(superAdmin, REG_ID)).resolves.toEqual({ notifiedInApp: true, emailed: true });
+    });
+
+    it('refuses once the member has checked in, and changes nothing', async () => {
+      repo.findRevokeContext.mockResolvedValue({ ...approvedCtx, checked_in: true } as never);
+      await expect(service.revokeApproval(admin, REG_ID)).rejects.toBeInstanceOf(ConflictException);
+      expect(repo.revokeApproval).not.toHaveBeenCalled();
+      expect(email.sendRegistrationRevokedEmail).not.toHaveBeenCalled();
+      expect(notifications.notifyRegistrationRevoked).not.toHaveBeenCalled();
+    });
+
+    it.each(['pending', 'rejected'])('refuses a %s registration, and changes nothing', async (status) => {
+      repo.findRevokeContext.mockResolvedValue({ ...approvedCtx, status } as never);
+      await expect(service.revokeApproval(admin, REG_ID)).rejects.toBeInstanceOf(ConflictException);
+      expect(repo.revokeApproval).not.toHaveBeenCalled();
+      expect(email.sendRegistrationRevokedEmail).not.toHaveBeenCalled();
+      expect(notifications.notifyRegistrationRevoked).not.toHaveBeenCalled();
+    });
+
+    it('reports a conflict when a check-in lands between the check and the write', async () => {
+      repo.revokeApproval.mockResolvedValue(false);
+      await expect(service.revokeApproval(admin, REG_ID)).rejects.toBeInstanceOf(ConflictException);
+      expect(email.sendRegistrationRevokedEmail).not.toHaveBeenCalled();
+      expect(notifications.notifyRegistrationRevoked).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 when the registration does not exist, before any write', async () => {
+      repo.findRegistrationEventId.mockResolvedValue(null);
+      await expect(service.revokeApproval(admin, REG_ID)).rejects.toBeInstanceOf(NotFoundException);
+      expect(repo.revokeApproval).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 when the registration disappears after the scope check', async () => {
+      repo.findRevokeContext.mockResolvedValue(null);
+      await expect(service.revokeApproval(admin, REG_ID)).rejects.toBeInstanceOf(NotFoundException);
+      expect(repo.revokeApproval).not.toHaveBeenCalled();
+    });
+
+    it('keeps the revoke when the email fails, and reports emailed: false', async () => {
+      email.sendRegistrationRevokedEmail.mockRejectedValue(new Error('SMTP down'));
+      await expect(service.revokeApproval(admin, REG_ID)).resolves.toEqual({ notifiedInApp: true, emailed: false });
+      expect(repo.revokeApproval).toHaveBeenCalledWith(REG_ID);
+    });
+
+    it('keeps the revoke and still emails when the in-app notice could not be saved', async () => {
+      notifications.notifyRegistrationRevoked.mockResolvedValue(false);
+      await expect(service.revokeApproval(admin, REG_ID)).resolves.toEqual({ notifiedInApp: false, emailed: true });
+      expect(email.sendRegistrationRevokedEmail).toHaveBeenCalled();
+    });
+
+    it('skips the email when the member has no email on file', async () => {
+      repo.findRevokeContext.mockResolvedValue({ ...approvedCtx, member_email: null } as never);
+      await expect(service.revokeApproval(admin, REG_ID)).resolves.toEqual({ notifiedInApp: true, emailed: false });
+      expect(email.sendRegistrationRevokedEmail).not.toHaveBeenCalled();
     });
   });
 });
