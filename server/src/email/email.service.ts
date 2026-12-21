@@ -254,6 +254,79 @@ ${body}
     this.logger.log(`Officer invite sent to ${to}`);
   }
 
+  // ── Registration approval revoked ──────────────────────────────────────────
+
+  /**
+   * Tells a member that an HQ Admin withdrew their registration approval
+   * (Revoke Approval). Their registration is back to pending and their QR ticket
+   * no longer works. Wording is deliberately neutral: a revoke usually corrects
+   * an admin's mistake, not something the member did.
+   */
+  async sendRegistrationRevokedEmail(
+    to: string,
+    memberName: string,
+    eventTitle: string,
+    eventSlug: string | null,
+  ): Promise<void> {
+    if (!this.enabled) {
+      this.logger.warn(`Email service disabled — cannot send revoke notice to ${to}`);
+      throw new ServiceUnavailableException('Email service is not configured.');
+    }
+    const appUrl = (this.config.get<string>('APP_URL') ?? '').replace(/\/+$/, '');
+    const eventUrl =
+      appUrl && eventSlug ? `${appUrl}/events/${encodeURIComponent(eventSlug)}` : null;
+
+    await this.transporter.sendMail({
+      from: this.fromAddress,
+      to,
+      subject: `Update on your registration for ${eventTitle}`,
+      text: this.registrationRevokedText(memberName, eventTitle, eventUrl),
+      html: this.registrationRevokedTemplate(memberName, eventTitle, eventUrl),
+    });
+    this.logger.log(`Revoke notice sent to ${to}`);
+  }
+
+  private registrationRevokedText(
+    memberName: string,
+    eventTitle: string,
+    eventUrl: string | null,
+  ): string {
+    return [
+      `Update on your registration for ${eventTitle}`,
+      '',
+      `Hi ${memberName},`,
+      '',
+      `The approval for your registration to ${eventTitle} was withdrawn by the DEVCON+ HQ team. This usually happens when an approval was given by mistake.`,
+      '',
+      'Your registration is now back to pending, so your QR ticket will not work at the door for now. The organizers will review it again, and you will get an email if you are approved.',
+      ...(eventUrl ? ['', 'View the event:', eventUrl] : []),
+      '',
+      'If you have questions, please reach out to the event organizers.',
+      '',
+      'DEVCON Philippines — Sync. Support. Succeed.',
+    ].join('\n');
+  }
+
+  private registrationRevokedTemplate(
+    memberName: string,
+    eventTitle: string,
+    eventUrl: string | null,
+  ): string {
+    const safeName = this.escapeHtml(memberName);
+    const safeEvent = this.escapeHtml(eventTitle);
+    const body = `              <p style="margin:0 0 20px 0;font-size:15px;line-height:1.8;color:#334155;">Hi ${safeName},</p>
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.8;color:#475569;">The approval for your registration to <strong style="color:#0F172A;">${safeEvent}</strong> was withdrawn by the DEVCON+ HQ team. This usually happens when an approval was given by mistake.</p>
+              <p style="margin:0 0 32px 0;font-size:15px;line-height:1.8;color:#475569;">Your registration is now <strong style="color:#0F172A;">back to pending</strong>, so your QR ticket will not work at the door for now. The organizers will review it again, and you will get an email if you are approved.</p>
+              ${eventUrl ? `${this.emailButton(eventUrl, 'View Event')}\n              ${this.emailAltLink(eventUrl)}` : ''}
+              <p style="margin:28px 0 0 0;font-size:12px;line-height:1.7;color:#94A3B8;text-align:center;">If you have questions, please reach out to the event organizers.</p>`;
+    return this.emailShell({
+      title: 'Registration update',
+      subtitle: `Your registration for ${safeEvent} is back under review.`,
+      preheader: `Your registration for ${safeEvent} is back to pending.`,
+      body,
+    });
+  }
+
   private officerInviteText(
     chapterName: string,
     inviterName: string,

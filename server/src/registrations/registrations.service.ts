@@ -1,16 +1,21 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { assertEventScope } from '../common/authz/chapter-scope';
+import { EmailService } from '../email/email.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import type { Registration, RegistrantWithProfile } from '../supabase/types';
 import {
   RegistrationsRepository,
   type CustomFormField,
   type RegistrationWithEvent,
+  type RevokeContext,
 } from './registrations.repository';
 
 /**
@@ -34,6 +39,14 @@ export interface BulkRegistrationResult {
   stoppedReason: 'capacity_full' | null;
 }
 
+/** Outcome of a Revoke Approval. Mirrored in web `types.ts` — keep the two in sync. */
+export interface RevokeApprovalResult {
+  /** True when the in-app notice was saved (it shows in the member's /notifications inbox). */
+  notifiedInApp: boolean;
+  /** True when the member was emailed; false when the email could not be sent. */
+  emailed: boolean;
+}
+
 function isBlankAnswer(value: unknown): boolean {
   if (value === undefined || value === null) return true;
   if (typeof value === 'string') {
@@ -48,7 +61,13 @@ function isBlankAnswer(value: unknown): boolean {
 
 @Injectable()
 export class RegistrationsService {
-  constructor(private readonly repo: RegistrationsRepository) {}
+  private readonly logger = new Logger(RegistrationsService.name);
+
+  constructor(
+    private readonly repo: RegistrationsRepository,
+    private readonly email: EmailService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   // ── Member ────────────────────────────────────────────────────────────────
 
@@ -270,9 +289,77 @@ export class RegistrationsService {
     return { valid, invalid };
   }
 
+  /** "Undo rejection" — only a rejected registration can go back to pending this way. */
   async revertRegistration(user: AuthenticatedUser, regId: string): Promise<void> {
     await this.assertRegChapterScope(user, regId);
-    await this.repo.revertRegistration(regId);
+    const reverted = await this.repo.revertRegistration(regId);
+    if (!reverted) {
+      throw new BadRequestException(
+        'Only a rejected registration can be moved back to pending. Refresh and try again.',
+      );
+    }
+  }
+
+  /**
+   * Revoke Approval (HQ Admins and Super Admins; the route enforces the role).
+   *
+   * Takes back an approval given by mistake: the registration goes back to
+   * pending, its QR ticket stops working (scans and new tickets both require
+   * `approved`) and its seat frees up (capacity counts `approved` rows). Refused
+   * once the member has checked in, so no Points+ ever need reversing.
+   *
+   * The member is told in two ways: an in-app notice in their /notifications
+   * inbox and an email. Both are best-effort: the revoke stands even if they
+   * fail, and the result tells the admin which ones went through.
+   */
+  async revokeApproval(user: AuthenticatedUser, regId: string): Promise<RevokeApprovalResult> {
+    await this.assertRegChapterScope(user, regId);
+
+    const ctx = await this.repo.findRevokeContext(regId);
+    if (!ctx) throw new NotFoundException('Registration not found');
+    if (ctx.checked_in) {
+      throw new ConflictException(
+        'This member has already checked in and received their points, so the approval can no longer be revoked.',
+      );
+    }
+    if (ctx.status !== 'approved') {
+      throw new ConflictException('Only an approved registration can be revoked.');
+    }
+
+    // The pre-checks above give clear messages; this write re-checks both
+    // conditions atomically, so a check-in in between still wins.
+    const revoked = await this.repo.revokeApproval(regId);
+    if (!revoked) {
+      throw new ConflictException(
+        'This registration just changed (the member may have checked in). Refresh and try again.',
+      );
+    }
+
+    this.logger.log(`Approval revoked — reg=${regId} by=${user.profileId}`);
+    const notifiedInApp = await this.notifications.notifyRegistrationRevoked(ctx.user_id, ctx.event_id);
+    const emailed = await this.emailRevoked(regId, ctx);
+    return { notifiedInApp, emailed };
+  }
+
+  private async emailRevoked(
+    regId: string,
+    ctx: RevokeContext,
+  ): Promise<boolean> {
+    if (!ctx.member_email) return false;
+    try {
+      await this.email.sendRegistrationRevokedEmail(
+        ctx.member_email,
+        ctx.member_name ?? 'there',
+        ctx.event_title ?? 'your event',
+        ctx.event_slug,
+      );
+      return true;
+    } catch (err) {
+      this.logger.warn(
+        `Revoke notice not sent — reg=${regId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
+    }
   }
 
   async manualCheckin(
