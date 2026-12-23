@@ -10,7 +10,7 @@ export const MAINTENANCE_CONFIG: MaintenanceShellProps = {
   heading: 'DEVCON+ is getting an upgrade',
   message:
     'We’re making things faster and better for the community. We will be back online soon!',
-  backBy: 'Monday, August 3, 2026',
+  backBy: null,
   contactEmail: 'plusmemberplatform@devcon.ph',
   socials: [
     { label: 'Facebook', handle: 'DEVCON Philippines' },
